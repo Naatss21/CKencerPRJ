@@ -29,6 +29,7 @@ public final class NativeAudio {
     // --- Nouveau moteur multi-pistes (séquenceur) ---
     public static native boolean loadTrackSound(int trackIndex, AssetManager assetManager, String fileName);
     public static native void setTrackStepActive(int trackIndex, int stepIndex, boolean active);
+    public static native void setTrackVolume(int trackIndex, float volume);
     public static native void setSequencerBpm(int bpm);
     public static native void setSequencerSubdivision(int stepsPerGroup);
     public static native void setSequencerLength(int steps);
@@ -38,9 +39,10 @@ public final class NativeAudio {
     public static native void startSequencerStream();
     public static native void stopSequencerStream();
 
-    // --- Métronome ---
+    // --- Métronome & Tête de lecture ---
     public static native void setMetronomeEnabled(boolean enabled);
     public static native void setMetronomeTimeSignature(int numerator, int denominator);
     public static native int getMetronomeBeatIndex();
     public static native int getMetronomeBeatsPerMeasure();
+    public static native int getSequencerCurrentStep();
 }

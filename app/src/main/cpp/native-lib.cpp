@@ -138,21 +138,18 @@ static void updateFramesPerBeat() {
 
 
 // ---------------------------------------------------------------------------
-// Parseur WAV minimaliste
-// PCM 16 bits / PCM 32 bits / Float 32 bits
-// Mono ou stéréo
+// Parseur WAV universel
+// PCM 8/16/24/32 bits, Float 32 bits, WAVE_FORMAT_EXTENSIBLE
+// Rééchantillonnage automatique vers 44100 Hz si nécessaire
 // ---------------------------------------------------------------------------
-struct WavHeader {
+static constexpr int32_t kEngineSampleRate = 44100;
 
+struct WavHeader {
     uint32_t sampleRate = 0;
     uint16_t channels = 0;
     uint16_t bitsPerSample = 0;
-
-    // 1 = PCM entier
-    // 3 = IEEE Float
-    uint16_t formatTag = 0;
+    uint16_t formatTag = 0; // 1 = PCM entier, 3 = IEEE Float
 };
-
 
 static bool parseWav(
         const uint8_t *data,
@@ -167,72 +164,43 @@ static bool parseWav(
 
     if (memcmp(data, "RIFF", 4) != 0 ||
         memcmp(data + 8, "WAVE", 4) != 0) {
-
         return false;
     }
 
     size_t pos = 12;
-
     bool foundFmt = false;
     bool foundData = false;
 
     while (pos + 8 <= size) {
-
         char chunkId[4];
-
         memcpy(chunkId, data + pos, 4);
 
-        uint32_t chunkSize;
+        uint32_t chunkSize = 0;
+        memcpy(&chunkSize, data + pos + 4, 4);
 
-        memcpy(
-                &chunkSize,
-                data + pos + 4,
-                4
-        );
+        if (memcmp(chunkId, "fmt ", 4) == 0 && pos + 8 + 16 <= size) {
+            uint16_t rawTag = 0;
+            memcpy(&rawTag, data + pos + 8 + 0, 2);
+            memcpy(&header.channels, data + pos + 8 + 2, 2);
+            memcpy(&header.sampleRate, data + pos + 8 + 4, 4);
+            memcpy(&header.bitsPerSample, data + pos + 8 + 14, 2);
 
-        if (memcmp(chunkId, "fmt ", 4) == 0 &&
-            pos + 8 + 16 <= size) {
-
-            memcpy(
-                    &header.formatTag,
-                    data + pos + 8 + 0,
-                    2
-            );
-
-            memcpy(
-                    &header.channels,
-                    data + pos + 8 + 2,
-                    2
-            );
-
-            memcpy(
-                    &header.sampleRate,
-                    data + pos + 8 + 4,
-                    4
-            );
-
-            memcpy(
-                    &header.bitsPerSample,
-                    data + pos + 8 + 14,
-                    2
-            );
+            // Gérer WAVE_FORMAT_EXTENSIBLE (0xFFFE / 65534)
+            if (rawTag == 0xFFFE && chunkSize >= 40 && pos + 8 + 26 <= size) {
+                uint16_t subTag = 0;
+                memcpy(&subTag, data + pos + 8 + 24, 2);
+                header.formatTag = subTag;
+            } else {
+                header.formatTag = rawTag;
+            }
 
             foundFmt = true;
-
         } else if (memcmp(chunkId, "data", 4) == 0) {
-
             pcmData = data + pos + 8;
-
-            pcmSize =
-                    std::min(
-                            (size_t) chunkSize,
-                            size - (pos + 8)
-                    );
-
+            pcmSize = std::min((size_t) chunkSize, size - (pos + 8));
             foundData = true;
         }
 
-        // Les chunks WAV sont alignés sur 2 octets.
         pos += 8 + chunkSize + (chunkSize % 2);
 
         if (foundFmt && foundData) {
@@ -241,6 +209,108 @@ static bool parseWav(
     }
 
     return foundFmt && foundData;
+}
+
+static bool decodeWavToFloatSamples(
+        const uint8_t *fileData,
+        size_t fileSize,
+        std::vector<float> &outSamples,
+        uint16_t &outChannels) {
+
+    WavHeader header;
+    const uint8_t *pcmData = nullptr;
+    size_t pcmSize = 0;
+
+    if (!parseWav(fileData, fileSize, header, pcmData, pcmSize) || pcmData == nullptr || pcmSize == 0) {
+        return false;
+    }
+
+    outChannels = header.channels;
+    if (outChannels == 0) {
+        return false;
+    }
+
+    size_t bytesPerSample = header.bitsPerSample / 8;
+    if (bytesPerSample == 0) {
+        return false;
+    }
+
+    size_t totalNumSamples = pcmSize / bytesPerSample;
+    size_t totalNumFrames = totalNumSamples / outChannels;
+    if (totalNumFrames == 0) {
+        return false;
+    }
+
+    std::vector<float> rawFloatSamples(totalNumFrames * outChannels);
+
+    // Décodage PCM (8, 16, 24, 32 bits) ou IEEE Float (32 bits)
+    if (header.formatTag == 1) { // PCM Integer
+        if (header.bitsPerSample == 8) {
+            for (size_t i = 0; i < rawFloatSamples.size(); i++) {
+                rawFloatSamples[i] = (static_cast<float>(pcmData[i]) - 128.0f) / 128.0f;
+            }
+        } else if (header.bitsPerSample == 16) {
+            const auto *pcm16 = reinterpret_cast<const int16_t *>(pcmData);
+            for (size_t i = 0; i < rawFloatSamples.size(); i++) {
+                rawFloatSamples[i] = pcm16[i] / 32768.0f;
+            }
+        } else if (header.bitsPerSample == 24) {
+            for (size_t i = 0; i < rawFloatSamples.size(); i++) {
+                size_t byteIdx = i * 3;
+                int32_t val = (pcmData[byteIdx]) |
+                              (pcmData[byteIdx + 1] << 8) |
+                              (pcmData[byteIdx + 2] << 16);
+                if (val & 0x800000) {
+                    val |= static_cast<int32_t>(0xFF000000); // Extension de signe
+                }
+                rawFloatSamples[i] = val / 8388608.0f;
+            }
+        } else if (header.bitsPerSample == 32) {
+            const auto *pcm32i = reinterpret_cast<const int32_t *>(pcmData);
+            for (size_t i = 0; i < rawFloatSamples.size(); i++) {
+                rawFloatSamples[i] = pcm32i[i] / 2147483648.0f;
+            }
+        } else {
+            return false;
+        }
+    } else if (header.formatTag == 3) { // IEEE Float
+        if (header.bitsPerSample == 32) {
+            const auto *pcm32f = reinterpret_cast<const float *>(pcmData);
+            std::memcpy(rawFloatSamples.data(), pcm32f, rawFloatSamples.size() * sizeof(float));
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
+    // Rééchantillonnage vers kEngineSampleRate (44100 Hz) si nécessaire
+    if (header.sampleRate != static_cast<uint32_t>(kEngineSampleRate) && header.sampleRate > 0) {
+        size_t targetNumFrames = static_cast<size_t>(std::round(totalNumFrames * (double) kEngineSampleRate / (double) header.sampleRate));
+        if (targetNumFrames == 0) {
+            return false;
+        }
+
+        outSamples.resize(targetNumFrames * outChannels);
+
+        double ratio = (double) header.sampleRate / (double) kEngineSampleRate;
+        for (size_t f = 0; f < targetNumFrames; f++) {
+            double srcFrameIdx = f * ratio;
+            size_t frame0 = static_cast<size_t>(srcFrameIdx);
+            size_t frame1 = std::min(frame0 + 1, totalNumFrames - 1);
+            double frac = srcFrameIdx - frame0;
+
+            for (uint16_t ch = 0; ch < outChannels; ch++) {
+                float s0 = rawFloatSamples[frame0 * outChannels + ch];
+                float s1 = rawFloatSamples[frame1 * outChannels + ch];
+                outSamples[f * outChannels + ch] = s0 + static_cast<float>(frac) * (s1 - s0);
+            }
+        }
+    } else {
+        outSamples = std::move(rawFloatSamples);
+    }
+
+    return true;
 }
 
 
@@ -255,187 +325,50 @@ Java_com_example_ckencer2_NativeAudio_loadSound(
         jobject assetManager,
         jstring fileName) {
 
-    AAssetManager *mgr =
-            AAssetManager_fromJava(
-                    env,
-                    assetManager
-            );
-
+    AAssetManager *mgr = AAssetManager_fromJava(env, assetManager);
     if (!mgr) {
         return JNI_FALSE;
     }
 
-    const char *path =
-            env->GetStringUTFChars(
-                    fileName,
-                    nullptr
-            );
+    const char *path = env->GetStringUTFChars(fileName, nullptr);
+    if (!path) {
+        return JNI_FALSE;
+    }
 
-    AAsset *asset =
-            AAssetManager_open(
-                    mgr,
-                    path,
-                    AASSET_MODE_BUFFER
-            );
-
-    env->ReleaseStringUTFChars(
-            fileName,
-            path
-    );
+    AAsset *asset = AAssetManager_open(mgr, path, AASSET_MODE_BUFFER);
+    env->ReleaseStringUTFChars(fileName, path);
 
     if (!asset) {
         return JNI_FALSE;
     }
 
-    off_t assetLength =
-            AAsset_getLength(asset);
+    off_t assetLength = AAsset_getLength(asset);
+    const auto *assetBuffer = static_cast<const uint8_t *>(AAsset_getBuffer(asset));
 
-    const auto *assetBuffer =
-            static_cast<const uint8_t *>(
-                    AAsset_getBuffer(asset)
-            );
-
-    WavHeader header;
-
-    const uint8_t *pcmData = nullptr;
-    size_t pcmSize = 0;
-
-    bool ok =
-            assetBuffer != nullptr &&
-            parseWav(
-                    assetBuffer,
-                    (size_t) assetLength,
-                    header,
-                    pcmData,
-                    pcmSize
-            );
-
-    bool isPcm16 =
-            header.formatTag == 1 &&
-            header.bitsPerSample == 16;
-
-    bool isPcm32 =
-            header.formatTag == 1 &&
-            header.bitsPerSample == 32;
-
-    bool isFloat32 =
-            header.formatTag == 3 &&
-            header.bitsPerSample == 32;
-
-
-    if (ok &&
-        header.channels > 0 &&
-        (isPcm16 || isPcm32 || isFloat32)) {
-
-        std::vector<float> floatSamples;
-
-
-        // PCM 16 bits
-        if (isPcm16) {
-
-            size_t sampleCount =
-                    pcmSize / 2;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-            const auto *pcm16 =
-                    reinterpret_cast<const int16_t *>(
-                            pcmData
-                    );
-
-            for (size_t i = 0;
-                 i < sampleCount;
-                 i++) {
-
-                floatSamples[i] =
-                        pcm16[i] / 32768.0f;
-            }
-
-
-            // PCM 32 bits
-        } else if (isPcm32) {
-
-            size_t sampleCount =
-                    pcmSize / 4;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-            const auto *pcm32i =
-                    reinterpret_cast<const int32_t *>(
-                            pcmData
-                    );
-
-            for (size_t i = 0;
-                 i < sampleCount;
-                 i++) {
-
-                floatSamples[i] =
-                        pcm32i[i] / 2147483648.0f;
-            }
-
-
-            // Float 32 bits
-        } else {
-
-            size_t sampleCount =
-                    pcmSize / 4;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-            const auto *pcm32f =
-                    reinterpret_cast<const float *>(
-                            pcmData
-                    );
-
-            std::memcpy(
-                    floatSamples.data(),
-                    pcm32f,
-                    sampleCount * sizeof(float)
-            );
-        }
-
-
-        // Coupe le stream actuel avant
-        // de remplacer le sample.
-        if (stream) {
-
-            stream->requestStop();
-            stream->close();
-
-            stream = nullptr;
-        }
-
-
-        callback.samples =
-                std::move(floatSamples);
-
-        callback.position = 0;
-
-        callback.sampleRate =
-                (int32_t) header.sampleRate;
-
-        callback.channelCount =
-                header.channels;
-
-        updateFramesPerBeat();
-
-    } else {
-
-        ok = false;
-    }
-
+    std::vector<float> decodedSamples;
+    uint16_t channels = 0;
+    bool ok = (assetBuffer != nullptr) && decodeWavToFloatSamples(assetBuffer, static_cast<size_t>(assetLength), decodedSamples, channels);
 
     AAsset_close(asset);
 
-    return ok
-           ? JNI_TRUE
-           : JNI_FALSE;
+    if (!ok || decodedSamples.empty()) {
+        return JNI_FALSE;
+    }
+
+    if (stream) {
+        stream->requestStop();
+        stream->close();
+        stream = nullptr;
+    }
+
+    callback.samples = std::move(decodedSamples);
+    callback.position = 0;
+    callback.sampleRate = kEngineSampleRate;
+    callback.channelCount = channels;
+
+    updateFramesPerBeat();
+
+    return JNI_TRUE;
 }
 
 
@@ -644,9 +577,7 @@ Java_com_example_ckencer2_NativeAudio_setStepActive(
 
 static constexpr int32_t kSequencerMaxTracks = 4;
 
-static constexpr int32_t kSequencerMaxSteps = 32;
-
-static constexpr int32_t kEngineSampleRate = 44100;
+static constexpr int32_t kSequencerMaxSteps = 64;
 
 
 // ---------------------------------------------------------------------------
@@ -659,6 +590,8 @@ struct Track {
     std::atomic<int32_t> position{0};
 
     std::atomic<int32_t> channelCount{1};
+
+    std::atomic<float> volume{1.0f};
 
     std::atomic<bool> assigned{false};
 
@@ -717,7 +650,7 @@ static std::vector<float> generateClick(
 }
 
 
-// Clic normal
+// Clic normal (Temps faibles)
 static const std::vector<float>
         kMetronomeNormalClick =
         generateClick(
@@ -726,8 +659,16 @@ static const std::vector<float>
                 0.5f
         );
 
+// Clic accentué moyen (Temps forts secondaires, ex: 4ème croche en 6/8)
+static const std::vector<float>
+        kMetronomeMediumClick =
+        generateClick(
+                1850.0f,
+                0.03f,
+                0.55f
+        );
 
-// Clic accentué
+// Clic accentué fort (Premier temps fort de la mesure, 1)
 static const std::vector<float>
         kMetronomeAccentClick =
         generateClick(
@@ -807,69 +748,94 @@ public:
 
                         if (metronomeEnabled) {
 
-                            int32_t spg =
-                                    std::max(1, stepsPerGroup.load());
+                            int32_t num = metronomeNumerator.load();
+                            int32_t den = metronomeDenominator.load();
+                            int32_t spg = std::max(1, stepsPerGroup.load());
 
-                            // Début d'une nouvelle noire ?
-                            if (next % spg == 0) {
+                            if (den == 8) {
+                                // En ternaire /8 (ex: 6/8, 12/8) : chaque croche fait 2 steps (doubles croches).
+                                // Le métronome clique au début de chaque croche, c-à-d tous les 2 steps.
+                                if (next % 2 == 0) {
+                                    int32_t beatsPerMeasure = std::max(1, num);
+                                    int32_t crocheIndex = (next / 2) % beatsPerMeasure;
 
-                                int32_t beatsPerMeasure =
-                                        std::max(1, metronomeBeatsPerMeasure.load());
+                                    if (crocheIndex == 0) {
+                                        metronomeClickType = 2; // Accent fort (1er temps fort)
+                                    } else if (crocheIndex % 3 == 0) {
+                                        metronomeClickType = 1; // Accent secondaire (4ème croche en 6/8, etc.)
+                                    } else {
+                                        metronomeClickType = 0; // Clic normal
+                                    }
 
-                                int32_t beatIndex =
-                                        metronomeBeatCounter.load() % beatsPerMeasure;
+                                    currentBeatDisplay = crocheIndex;
+                                    metronomePosition = 0;
+                                }
+                            } else {
+                                // En binaire /4 (ex: 4/4, 3/4, 2/4) : le métronome clique au début de chaque noire (tous les spg steps, ex: 8 steps)
+                                if (next % spg == 0) {
+                                    int32_t beatsPerMeasure = std::max(1, num);
+                                    int32_t beatIndex = (next / spg) % beatsPerMeasure;
 
-                                metronomeAccent =
-                                        (beatIndex == 0);
+                                    if (beatIndex == 0) {
+                                        metronomeClickType = 2; // Accent fort (1er temps)
+                                    } else if (beatsPerMeasure == 4 && beatIndex == 2) {
+                                        metronomeClickType = 1; // Accent moyen (3ème temps en 4/4)
+                                    } else {
+                                        metronomeClickType = 0; // Clic normal
+                                    }
 
-                                metronomeBeatCounter =
-                                        metronomeBeatCounter.load() + 1;
-
-                                currentBeatDisplay = beatIndex;
-
-                                metronomePosition = 0;
+                                    currentBeatDisplay = beatIndex;
+                                    metronomePosition = 0;
+                                }
                             }
 
                         }
                     }
                 }
 
-            } else if (metronomeEnabled &&
-                       metronomeFramesPerBeat > 0 && !sequencerHasBeenStarted ) {
+            } else if (metronomeEnabled && metronomeFramesPerBeat > 0) {
 
-                // Le séquenceur n'a encore jamais démarré : le métronome
-                // tourne sur sa propre horloge pour caler le tempo.
-                // Une fois qu'il a démarré, une pause fige tout, y compris
-                // le métronome (cette branche n'est alors plus jamais prise)
+                // Le séquenceur est à l'arrêt ou en pause : le métronome tourne sur sa propre horloge
                 metronomeFrameCounter++;
 
-                if (metronomeFrameCounter >=
-                    metronomeFramesPerBeat) {
+                int32_t den = metronomeDenominator.load();
+                int32_t targetFrames = metronomeFramesPerBeat.load();
+                if (den == 8) {
+                    // En /8, les clics par croche se font tous les targetFrames / 3 (1 croche = 1/3 de noire pointée)
+                    targetFrames = targetFrames / 3;
+                }
+
+                if (targetFrames > 0 && metronomeFrameCounter >= targetFrames) {
 
                     metronomeFrameCounter = 0;
 
-                    int32_t beatsPerMeasure =
-                            metronomeBeatsPerMeasure.load();
-
-                    if (beatsPerMeasure < 1) {
-                        beatsPerMeasure = 1;
-                    }
+                    int32_t num = metronomeNumerator.load();
+                    int32_t beatsPerMeasure = std::max(1, num);
 
                     int32_t nextBeat =
-                            (
-                                    metronomeCurrentBeatInMeasure.load()
-                                    + 1
-                            )
-                            % beatsPerMeasure;
+                            (metronomeCurrentBeatInMeasure.load() + 1) % beatsPerMeasure;
 
-                    metronomeCurrentBeatInMeasure =
-                            nextBeat;
+                    metronomeCurrentBeatInMeasure = nextBeat;
 
-                    metronomeAccent =
-                            (nextBeat == 0);
+                    if (den == 8) {
+                        if (nextBeat == 0) {
+                            metronomeClickType = 2;
+                        } else if (nextBeat % 3 == 0) {
+                            metronomeClickType = 1;
+                        } else {
+                            metronomeClickType = 0;
+                        }
+                    } else {
+                        if (nextBeat == 0) {
+                            metronomeClickType = 2;
+                        } else if (beatsPerMeasure == 4 && nextBeat == 2) {
+                            metronomeClickType = 1;
+                        } else {
+                            metronomeClickType = 0;
+                        }
+                    }
 
                     currentBeatDisplay = nextBeat;
-
                     metronomePosition = 0;
                 }
             }
@@ -913,6 +879,9 @@ public:
                 int32_t trackChannels =
                         track.channelCount.load();
 
+                float vol =
+                        track.volume.load();
+
 
                 // ---------------------------------------------------------
                 // Piste stéréo
@@ -922,10 +891,10 @@ public:
                     (int32_t) track.samples.size()) {
 
                     left +=
-                            track.samples[pos];
+                            track.samples[pos] * vol;
 
                     right +=
-                            track.samples[pos + 1];
+                            track.samples[pos + 1] * vol;
 
                     track.position =
                             pos + 2;
@@ -936,7 +905,7 @@ public:
                     // Piste mono
                     // -----------------------------------------------------
                     float value =
-                            track.samples[pos];
+                            track.samples[pos] * vol;
 
                     left += value;
                     right += value;
@@ -953,27 +922,24 @@ public:
 
             if (metronomeEnabled) {
 
-                const std::vector<float> &clickBuffer =
-                        metronomeAccent.load()
-                        ? kMetronomeAccentClick
-                        : kMetronomeNormalClick;
+                int32_t clickType = metronomeClickType.load();
+                const std::vector<float> *clickBuffer = &kMetronomeNormalClick;
+                if (clickType == 2) {
+                    clickBuffer = &kMetronomeAccentClick;
+                } else if (clickType == 1) {
+                    clickBuffer = &kMetronomeMediumClick;
+                }
 
+                int32_t clickPos = metronomePosition.load();
 
-                int32_t clickPos =
-                        metronomePosition.load();
+                if (clickPos < (int32_t) clickBuffer->size()) {
 
-
-                if (clickPos <
-                    (int32_t) clickBuffer.size()) {
-
-                    float v =
-                            clickBuffer[clickPos];
+                    float v = (*clickBuffer)[clickPos];
 
                     left += v;
                     right += v;
 
-                    metronomePosition =
-                            clickPos + 1;
+                    metronomePosition = clickPos + 1;
                 }
             }
 
@@ -1034,11 +1000,6 @@ public:
     // -----------------------------------------------------------------------
     std::atomic<bool> isPlaying{false};
 
-    // true dès le premier Play ; remis à false uniquement par Stop.
-    // Sert à distinguer "en pause" (le métronome doit se figer) de
-    // "jamais démarré" (le métronome peut tourner seul pour caler le tempo).
-    std::atomic<bool> sequencerHasBeenStarted{false};
-
     std::atomic<int32_t> numSteps{5};
 
     std::atomic<int32_t> framesPerStep{0};
@@ -1060,17 +1021,18 @@ public:
 
     std::atomic<int32_t> metronomeFrameCounter{0};
 
+    std::atomic<int32_t> metronomeNumerator{4};
+
+    std::atomic<int32_t> metronomeDenominator{4};
+
     std::atomic<int32_t> metronomeBeatsPerMeasure{4};
 
     std::atomic<int32_t> metronomeCurrentBeatInMeasure{-1};
 
     std::atomic<int32_t> metronomePosition{0};
 
-    std::atomic<bool> metronomeAccent{false};
-
-    // Compteur de temps indépendant de la longueur de la boucle du séquenceur,
-    // pour que l'accent respecte vraiment la signature choisie (4/4, 3/4...).
-    std::atomic<int32_t> metronomeBeatCounter{0};
+    // Type de clic : 0 = normal, 1 = moyen, 2 = fort
+    std::atomic<int32_t> metronomeClickType{0};
 
     // Temps courant dans la mesure (0-indexé), pour affichage côté Java (1/4, 2/4...).
     std::atomic<int32_t> currentBeatDisplay{0};
@@ -1149,224 +1111,47 @@ Java_com_example_ckencer2_NativeAudio_loadTrackSound(
         jobject assetManager,
         jstring fileName) {
 
-    if (trackIndex < 0 ||
-        trackIndex >= kSequencerMaxTracks) {
-
+    if (trackIndex < 0 || trackIndex >= kSequencerMaxTracks) {
         return JNI_FALSE;
     }
 
-
-    AAssetManager *mgr =
-            AAssetManager_fromJava(
-                    env,
-                    assetManager
-            );
-
+    AAssetManager *mgr = AAssetManager_fromJava(env, assetManager);
     if (!mgr) {
         return JNI_FALSE;
     }
 
+    const char *path = env->GetStringUTFChars(fileName, nullptr);
+    if (!path) {
+        return JNI_FALSE;
+    }
 
-    const char *path =
-            env->GetStringUTFChars(
-                    fileName,
-                    nullptr
-            );
-
-
-    AAsset *asset =
-            AAssetManager_open(
-                    mgr,
-                    path,
-                    AASSET_MODE_BUFFER
-            );
-
-
-    env->ReleaseStringUTFChars(
-            fileName,
-            path
-    );
-
+    AAsset *asset = AAssetManager_open(mgr, path, AASSET_MODE_BUFFER);
+    env->ReleaseStringUTFChars(fileName, path);
 
     if (!asset) {
         return JNI_FALSE;
     }
 
+    off_t assetLength = AAsset_getLength(asset);
+    const auto *assetBuffer = static_cast<const uint8_t *>(AAsset_getBuffer(asset));
 
-    off_t assetLength =
-            AAsset_getLength(asset);
-
-
-    const auto *assetBuffer =
-            static_cast<const uint8_t *>(
-                    AAsset_getBuffer(asset)
-            );
-
-
-    WavHeader header;
-
-    const uint8_t *pcmData = nullptr;
-
-    size_t pcmSize = 0;
-
-
-    bool ok =
-            assetBuffer != nullptr &&
-            parseWav(
-                    assetBuffer,
-                    (size_t) assetLength,
-                    header,
-                    pcmData,
-                    pcmSize
-            );
-
-
-    bool isPcm16 =
-            header.formatTag == 1 &&
-            header.bitsPerSample == 16;
-
-    bool isPcm32 =
-            header.formatTag == 1 &&
-            header.bitsPerSample == 32;
-
-    bool isFloat32 =
-            header.formatTag == 3 &&
-            header.bitsPerSample == 32;
-
-
-    if (ok &&
-        header.channels > 0 &&
-        (isPcm16 || isPcm32 || isFloat32)) {
-
-        std::vector<float> floatSamples;
-
-
-        // ---------------------------------------------------------
-        // PCM 16
-        // ---------------------------------------------------------
-        if (isPcm16) {
-
-            size_t sampleCount =
-                    pcmSize / 2;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-
-            const auto *pcm16 =
-                    reinterpret_cast<const int16_t *>(
-                            pcmData
-                    );
-
-
-            for (size_t i = 0;
-                 i < sampleCount;
-                 i++) {
-
-                floatSamples[i] =
-                        pcm16[i] /
-                        32768.0f;
-            }
-
-
-            // ---------------------------------------------------------
-            // PCM 32
-            // ---------------------------------------------------------
-        } else if (isPcm32) {
-
-            size_t sampleCount =
-                    pcmSize / 4;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-
-            const auto *pcm32i =
-                    reinterpret_cast<const int32_t *>(
-                            pcmData
-                    );
-
-
-            for (size_t i = 0;
-                 i < sampleCount;
-                 i++) {
-
-                floatSamples[i] =
-                        pcm32i[i] /
-                        2147483648.0f;
-            }
-
-
-            // ---------------------------------------------------------
-            // Float 32
-            // ---------------------------------------------------------
-        } else {
-
-            size_t sampleCount =
-                    pcmSize / 4;
-
-            floatSamples.resize(
-                    sampleCount
-            );
-
-
-            const auto *pcm32f =
-                    reinterpret_cast<const float *>(
-                            pcmData
-                    );
-
-
-            std::memcpy(
-                    floatSamples.data(),
-                    pcm32f,
-                    sampleCount * sizeof(float)
-            );
-        }
-
-
-        // ---------------------------------------------------------
-        // Affectation de la piste
-        // ---------------------------------------------------------
-        Track &track =
-                engine.tracks[trackIndex];
-
-
-        track.samples =
-                std::move(floatSamples);
-
-
-        track.channelCount =
-                header.channels;
-
-
-        // La piste reste silencieuse
-        // jusqu'à ce qu'un step la déclenche.
-        track.position =
-                (int32_t) track.samples.size();
-
-
-        track.assigned =
-                true;
-
-
-        // Les fichiers doivent être en 44100 Hz.
-        // Aucun ré-échantillonnage par piste
-        // n'est effectué ici.
-
-    } else {
-
-        ok = false;
-    }
-
+    std::vector<float> decodedSamples;
+    uint16_t channels = 0;
+    bool ok = (assetBuffer != nullptr) && decodeWavToFloatSamples(assetBuffer, static_cast<size_t>(assetLength), decodedSamples, channels);
 
     AAsset_close(asset);
 
+    if (!ok || decodedSamples.empty()) {
+        return JNI_FALSE;
+    }
 
-    return ok
-           ? JNI_TRUE
-           : JNI_FALSE;
+    Track &track = engine.tracks[trackIndex];
+    track.samples = std::move(decodedSamples);
+    track.channelCount = channels;
+    track.position = (int32_t) track.samples.size();
+    track.assigned = true;
+
+    return JNI_TRUE;
 }
 
 
@@ -1473,9 +1258,6 @@ Java_com_example_ckencer2_NativeAudio_setSequencerPlaying(
     // Play = reprend
     // Pause = s'arrête sans modifier les positions
     engine.isPlaying = newState;
-    if (newState) {
-        engine.sequencerHasBeenStarted = true;
-    }
     // On ne touche à rien d'autre : stepFrameCounter reste exactement
     // où il était figé pendant la pause, pour reprendre sans décalage.
 }
@@ -1510,54 +1292,24 @@ Java_com_example_ckencer2_NativeAudio_startSequencerStream(
         return;
     }
 
-
     oboe::AudioStreamBuilder builder;
 
-
-    builder.setDirection(
-            oboe::Direction::Output
-    );
-
-
-    builder.setPerformanceMode(
-            oboe::PerformanceMode::LowLatency
-    );
-
-
-    builder.setSharingMode(
-            oboe::SharingMode::Exclusive
-    );
-
-
-    builder.setFormat(
-            oboe::AudioFormat::Float
-    );
-
-
+    builder.setDirection(oboe::Direction::Output);
+    builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+    builder.setSharingMode(oboe::SharingMode::Exclusive);
+    builder.setFormat(oboe::AudioFormat::Float);
     builder.setChannelCount(2);
+    builder.setSampleRate(kEngineSampleRate);
+    builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
+    builder.setCallback(&engine);
 
-
-    builder.setSampleRate(
-            kEngineSampleRate
-    );
-
-
-    builder.setSampleRateConversionQuality(
-            oboe::SampleRateConversionQuality::Medium
-    );
-
-
-    builder.setCallback(
-            &engine
-    );
-
-
-    builder.openStream(
-            &stream
-    );
-
-
-    if (stream) {
+    oboe::Result result = builder.openStream(&stream);
+    if (result == oboe::Result::OK && stream) {
+        int32_t burst = stream->getFramesPerBurst();
+        if (burst > 0) {
+            // Buffer minimal pour latence physique < 5ms
+            stream->setBufferSizeInFrames(burst * 2);
+        }
         stream->requestStart();
     }
 }
@@ -1586,8 +1338,6 @@ Java_com_example_ckencer2_NativeAudio_stopSequencerStream(
     engine.metronomeFrameCounter = 0;
     engine.metronomeCurrentBeatInMeasure = -1;
     engine.metronomePosition = 0;
-    engine.metronomeBeatCounter = 0;
-    engine.sequencerHasBeenStarted = false;
     engine.currentBeatDisplay = 0;
 
     if (stream != nullptr) {
@@ -1638,46 +1388,13 @@ Java_com_example_ckencer2_NativeAudio_setMetronomeTimeSignature(
         jint numerator,
         jint denominator) {
 
-    // Une pulsation par noire.
-    //
-    // Pour une signature en /8 :
-    // une noire = 2 croches.
-    //
-    // Exemple :
-    // 6/8 -> 3 clics par mesure
-    // 12/8 -> 6 clics par mesure
+    engine.metronomeNumerator = numerator;
+    engine.metronomeDenominator = denominator;
 
-    int32_t beatsPerMeasure;
+    int32_t beatsPerMeasure = std::max(1, (int32_t) numerator);
+    engine.metronomeBeatsPerMeasure = beatsPerMeasure;
 
-
-    if (denominator == 8) {
-
-        beatsPerMeasure =
-                std::max(
-                        1,
-                        numerator / 2
-                );
-
-    } else {
-
-        beatsPerMeasure =
-                std::max(
-                        1,
-                        numerator
-                );
-    }
-
-
-    engine.metronomeBeatsPerMeasure =
-            beatsPerMeasure;
-
-
-    // Le prochain clic sera
-    // le premier temps de la mesure.
-    engine.metronomeCurrentBeatInMeasure =
-            -1;
-
-    engine.metronomeBeatCounter = 0;
+    engine.metronomeCurrentBeatInMeasure = -1;
 }
 
 
@@ -1697,4 +1414,26 @@ Java_com_example_ckencer2_NativeAudio_getMetronomeBeatsPerMeasure(
         jclass /* clazz */) {
 
     return engine.metronomeBeatsPerMeasure.load();
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_example_ckencer2_NativeAudio_getSequencerCurrentStep(
+        JNIEnv *env,
+        jclass /* clazz */) {
+
+    return engine.currentStepIndex.load();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackVolume(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jfloat volume) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].volume = std::max(0.0f, std::min(1.0f, (float) volume));
+    }
 }

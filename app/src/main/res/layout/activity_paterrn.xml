@@ -1,11 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp"
-    android:background="@color/teal_200"
+    android:padding="12dp"
+    android:background="#1B1F1C"
     android:gravity="center_horizontal">
+
+    <!-- NOM DU PATTERN -->
+    <TextView
+        android:id="@+id/tv_pattern_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Pattern Beat 1"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:textColor="#FFFFFF"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp" />
 
     <!-- BARRE DE CONTRÔLE SUPÉRIEURE -->
     <LinearLayout
@@ -13,36 +26,39 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center"
-        android:layout_marginTop="16dp">
+        android:layout_marginTop="4dp">
 
         <!-- Bouton Play / Pause (Triangle) -->
         <ImageButton
             android:id="@+id/btn_play_pause"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_play_triangle"
+            app:tint="#FFFFFF"
             android:contentDescription="Play/Pause" />
 
         <!-- Bouton Stop (Carré) -->
         <ImageButton
             android:id="@+id/btn_stop"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginStart="24dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="20dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_stop_square"
+            app:tint="#FFFFFF"
             android:contentDescription="Stop" />
 
         <!-- Bouton Métronome -->
         <ImageButton
             android:id="@+id/btn_metronome"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginStart="24dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="20dp"
             android:background="@drawable/border_rectangle"
             android:backgroundTint="#FF3B30"
             android:src="@drawable/ic_metronome"
+            app:tint="#FFFFFF"
             android:contentDescription="Metronome" />
 
         <TextView
@@ -51,28 +67,28 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:text="1/4"
-            android:textColor="#000000"
+            android:textColor="#FFFFFF"
             android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- ÉCRAN BPM & TEMPS -->
+    <!-- ÉCRAN BPM & TEMPS & TAP TEMPO -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="16dp"
-        android:paddingHorizontal="24dp"
-        android:paddingVertical="8dp"
+        android:layout_marginTop="8dp"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
         android:background="@drawable/border_rectangle"
         android:gravity="center">
 
         <Button
             android:id="@+id/btn_bpm_minus"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:text="-"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold"
             android:textColor="#FFFFFF"
             android:backgroundTint="#000000"
@@ -84,102 +100,136 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="90 bpm"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold"
-            android:textColor="#000000"
+            android:textColor="#FFFFFF"
             android:clickable="true"
             android:focusable="true"
             android:background="?attr/selectableItemBackground" />
 
         <Button
             android:id="@+id/btn_bpm_plus"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:text="+"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold"
             android:textColor="#FFFFFF"
             android:backgroundTint="#000000"
             android:padding="0dp"
             android:layout_marginStart="8dp" />
 
+        <Button
+            android:id="@+id/btn_tap_tempo"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="TAP"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#FF9500"
+            android:paddingHorizontal="10dp"
+            android:layout_marginStart="12dp" />
+
     </LinearLayout>
 
-    <!-- BOUTONS DE SAUVEGARDE ET CHARGEMENT -->
+    <!-- BOUTONS D'ACTION (LIGNE 1 : SAUVEGARDER / CHARGER / SUPPRIMER) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center"
-        android:layout_marginTop="12dp">
+        android:layout_marginTop="8dp">
 
         <Button
             android:id="@+id/btn_save_pattern"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="38dp"
             android:text="Sauvegarder"
-            android:textSize="12sp"
+            android:textSize="10sp"
             android:backgroundTint="#007AFF"
             android:textColor="#FFFFFF"
-            android:layout_marginEnd="16dp" />
+            android:layout_marginEnd="6dp" />
 
         <Button
             android:id="@+id/btn_load_pattern"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="38dp"
             android:text="Charger"
-            android:textSize="12sp"
+            android:textSize="10sp"
             android:backgroundTint="#5856D6"
+            android:textColor="#FFFFFF"
+            android:layout_marginEnd="6dp" />
+
+        <Button
+            android:id="@+id/btn_delete_pattern"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="38dp"
+            android:text="Supprimer"
+            android:textSize="10sp"
+            android:backgroundTint="#FF3B30"
             android:textColor="#FFFFFF" />
     </LinearLayout>
 
-    <!-- GRILLE DU SÉQUENCEUR (3 PISTES SYNCHRONISÉES) -->
+    <!-- BOUTONS D'ACTION (LIGNE 2 : MAJ / COPIER T1 / EFFACER) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="24dp">
+        android:gravity="center"
+        android:layout_marginTop="4dp">
 
-        <!-- Colonne de boutons fixes à gauche -->
-        <LinearLayout
-            android:layout_width="50dp"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:layout_marginEnd="16dp"
-            android:gravity="center_horizontal">
-
-            <!-- Espace vide pour s'aligner avec la ligne des temps -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="25dp"
-                android:layout_marginBottom="8dp" />
-
-            <Button
-                android:id="@+id/btn_select_sound_1"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:backgroundTint="#FFEB3B"
-                android:layout_marginBottom="16dp" />
-
-            <Button
-                android:id="@+id/btn_select_sound_2"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:backgroundTint="#FFEB3B"
-                android:layout_marginBottom="16dp" />
-
-            <Button
-                android:id="@+id/btn_select_sound_3"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:backgroundTint="#FFEB3B" />
-        </LinearLayout>
-
-        <!-- Vue défilante unique pour synchroniser les 3 pistes et les marques de temps -->
-        <HorizontalScrollView
+        <Button
+            android:id="@+id/btn_maj_pattern"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:layout_height="38dp"
+            android:text="MAJ"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:backgroundTint="#0055FF"
+            android:textColor="#FFFFFF"
+            android:layout_marginEnd="6dp" />
+
+        <Button
+            android:id="@+id/btn_copy_beat"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="38dp"
+            android:text="COPIER T1"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:backgroundTint="#FF9500"
+            android:textColor="#FFFFFF"
+            android:layout_marginEnd="6dp" />
+
+        <Button
+            android:id="@+id/btn_clear_pattern"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="38dp"
+            android:text="EFFACER"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:backgroundTint="#FF3B30"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- GRILLE DU SÉQUENCEUR (4 PISTES SYNCHRONISÉES Pleine Largeur) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:layout_marginTop="12dp">
+
+        <HorizontalScrollView
+            android:id="@+id/sequencerScrollView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:scrollbars="none">
 
             <LinearLayout
@@ -187,38 +237,189 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <!-- Ligne des marqueurs de temps (Temps 1, Temps 2...) -->
+                <!-- Ligne des marqueurs de temps pour chaque croche -->
                 <LinearLayout
                     android:id="@+id/container_time_markers"
                     android:layout_width="wrap_content"
                     android:layout_height="25dp"
                     android:orientation="horizontal"
-                    android:layout_marginBottom="8dp" />
+                    android:layout_marginBottom="6dp" />
 
                 <!-- Piste 1 -->
                 <LinearLayout
                     android:id="@+id/container_track_1"
                     android:layout_width="wrap_content"
-                    android:layout_height="50dp"
+                    android:layout_height="40dp"
                     android:orientation="horizontal"
-                    android:layout_marginBottom="16dp" />
+                    android:layout_marginBottom="8dp" />
 
                 <!-- Piste 2 -->
                 <LinearLayout
                     android:id="@+id/container_track_2"
                     android:layout_width="wrap_content"
-                    android:layout_height="50dp"
+                    android:layout_height="40dp"
                     android:orientation="horizontal"
-                    android:layout_marginBottom="16dp" />
+                    android:layout_marginBottom="8dp" />
 
                 <!-- Piste 3 -->
                 <LinearLayout
                     android:id="@+id/container_track_3"
                     android:layout_width="wrap_content"
-                    android:layout_height="50dp"
+                    android:layout_height="40dp"
+                    android:orientation="horizontal"
+                    android:layout_marginBottom="8dp" />
+
+                <!-- Piste 4 -->
+                <LinearLayout
+                    android:id="@+id/container_track_4"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
                     android:orientation="horizontal" />
             </LinearLayout>
         </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- SECTION INFÉRIEURE : 4 VOLUMES VERTICAUX + 4 BOUTONS DE SON JAUNES -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="4dp">
+
+        <!-- Piste 1 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="160dp"
+            android:orientation="vertical"
+            android:gravity="center">
+
+            <FrameLayout
+                android:layout_width="60dp"
+                android:layout_height="100dp">
+
+                <SeekBar
+                    android:id="@+id/sb_volume_track_1"
+                    android:layout_width="100dp"
+                    android:layout_height="60dp"
+                    android:layout_gravity="center"
+                    android:rotation="270"
+                    android:max="100"
+                    android:progress="100"
+                    android:progressTint="#4CEF56"
+                    android:thumbTint="#FFFFFF" />
+            </FrameLayout>
+
+            <Button
+                android:id="@+id/btn_select_sound_1"
+                android:layout_width="45dp"
+                android:layout_height="45dp"
+                android:padding="0dp"
+                android:backgroundTint="#FFEB3B"
+                android:layout_marginTop="6dp" />
+        </LinearLayout>
+
+        <!-- Piste 2 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="160dp"
+            android:orientation="vertical"
+            android:gravity="center">
+
+            <FrameLayout
+                android:layout_width="60dp"
+                android:layout_height="100dp">
+
+                <SeekBar
+                    android:id="@+id/sb_volume_track_2"
+                    android:layout_width="100dp"
+                    android:layout_height="60dp"
+                    android:layout_gravity="center"
+                    android:rotation="270"
+                    android:max="100"
+                    android:progress="100"
+                    android:progressTint="#4CEF56"
+                    android:thumbTint="#FFFFFF" />
+            </FrameLayout>
+
+            <Button
+                android:id="@+id/btn_select_sound_2"
+                android:layout_width="45dp"
+                android:layout_height="45dp"
+                android:padding="0dp"
+                android:backgroundTint="#FFEB3B"
+                android:layout_marginTop="6dp" />
+        </LinearLayout>
+
+        <!-- Piste 3 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="160dp"
+            android:orientation="vertical"
+            android:gravity="center">
+
+            <FrameLayout
+                android:layout_width="60dp"
+                android:layout_height="100dp">
+
+                <SeekBar
+                    android:id="@+id/sb_volume_track_3"
+                    android:layout_width="100dp"
+                    android:layout_height="60dp"
+                    android:layout_gravity="center"
+                    android:rotation="270"
+                    android:max="100"
+                    android:progress="100"
+                    android:progressTint="#4CEF56"
+                    android:thumbTint="#FFFFFF" />
+            </FrameLayout>
+
+            <Button
+                android:id="@+id/btn_select_sound_3"
+                android:layout_width="45dp"
+                android:layout_height="45dp"
+                android:padding="0dp"
+                android:backgroundTint="#FFEB3B"
+                android:layout_marginTop="6dp" />
+        </LinearLayout>
+
+        <!-- Piste 4 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="160dp"
+            android:orientation="vertical"
+            android:gravity="center">
+
+            <FrameLayout
+                android:layout_width="60dp"
+                android:layout_height="100dp">
+
+                <SeekBar
+                    android:id="@+id/sb_volume_track_4"
+                    android:layout_width="100dp"
+                    android:layout_height="60dp"
+                    android:layout_gravity="center"
+                    android:rotation="270"
+                    android:max="100"
+                    android:progress="100"
+                    android:progressTint="#4CEF56"
+                    android:thumbTint="#FFFFFF" />
+            </FrameLayout>
+
+            <Button
+                android:id="@+id/btn_select_sound_4"
+                android:layout_width="45dp"
+                android:layout_height="45dp"
+                android:padding="0dp"
+                android:backgroundTint="#FFEB3B"
+                android:layout_marginTop="6dp" />
+        </LinearLayout>
+
     </LinearLayout>
 
 </LinearLayout>

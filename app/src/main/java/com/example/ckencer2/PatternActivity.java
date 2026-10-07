@@ -4,37 +4,95 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class PatternActivity extends AppCompatActivity {
 
-    private static final int MAX_STEPS = 32;
+    private static final int MAX_STEPS = 64;
 
-    private final LinearLayout[] containers = new LinearLayout[3];
-    private final boolean[][] stepStates = new boolean[3][MAX_STEPS];
-    private int currentSubdivision = 4; // 4 = Binaire (doubles croches), 3 = Ternaire (triolets)
+    private TextView tvPatternName;
+    private HorizontalScrollView sequencerScrollView;
+    private final List<Long> tapTimestamps = new ArrayList<>();
 
-    private boolean metronomeOn = false;
+    private final LinearLayout[] containers = new LinearLayout[4];
+    private final boolean[][] stepStates = new boolean[4][MAX_STEPS];
+    private int currentNumerator = 4;
+    private int currentDenominator = 4;
+    private int currentSubdivision = 8; // 8 = Binaire, 6 = Ternaire
+
+    private static final int METRONOME_OFF = 0;
+    private static final int METRONOME_ON = 1;
+    private static final int METRONOME_STANDBY = 2;
+
+    private int metronomeState = METRONOME_OFF;
+
     private ImageButton metronomeButton;
     private ImageButton playPauseButton;
     private boolean sequencerPlaying = false;
 
+    private void setMetronomeState(int newState) {
+        metronomeState = newState;
+        switch (metronomeState) {
+            case METRONOME_ON:
+                NativeAudio.setMetronomeEnabled(true);
+                if (metronomeButton != null) {
+                    metronomeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF34C759)); // Vert
+                }
+                break;
+
+            case METRONOME_STANDBY:
+                NativeAudio.setMetronomeEnabled(false);
+                if (metronomeButton != null) {
+                    metronomeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF9500)); // Orange
+                }
+                break;
+
+            case METRONOME_OFF:
+            default:
+                NativeAudio.setMetronomeEnabled(false);
+                if (metronomeButton != null) {
+                    metronomeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF3B30)); // Rouge
+                }
+                break;
+        }
+    }
+
     private int activeTrackForSoundPicker = -1;
-    private String[] loadedTrackPath = new String[]{"sounds/KICK_1.wav", "sounds/SNARE_1.wav", "sounds/SHAKER_3.wav"};
-    private boolean track1SoundLoaded = false;
-    private boolean track2SoundLoaded = false;
-    private boolean track3SoundLoaded = false;
+    private String[] loadedTrackPath = new String[]{"sounds/Kick/KICK_1.wav", "sounds/Snare/SNARE_1.wav", "sounds/Shaker/SHAKER_3.wav", "sounds/HIT_SOFT.wav"};
+    private final boolean[] trackSoundLoaded = new boolean[4];
+    private final float[] trackVolumes = new float[]{1.0f, 1.0f, 1.0f, 1.0f};
+    private final SeekBar[] volumeSeekBars = new SeekBar[4];
 
     private TextView beatIndicatorLabel;
     private TextView tvBpm;
+    private int lastHighlightedStep = -1;
+
     private final Handler beatPollHandler = new Handler(Looper.getMainLooper());
     private final Runnable beatPollRunnable = new Runnable() {
         @Override
@@ -42,28 +100,92 @@ public class PatternActivity extends AppCompatActivity {
             int beatIndex = NativeAudio.getMetronomeBeatIndex();
             int beatsPerMeasure = NativeAudio.getMetronomeBeatsPerMeasure();
             beatIndicatorLabel.setText((beatIndex + 1) + "/" + beatsPerMeasure);
-            beatPollHandler.postDelayed(this, 50);
+
+            int currentStep = sequencerPlaying ? NativeAudio.getSequencerCurrentStep() : -1;
+            updatePlayhead(currentStep);
+
+            beatPollHandler.postDelayed(this, 30);
         }
     };
+
+    private void updatePlayhead(int currentStep) {
+        if (currentStep == lastHighlightedStep) {
+            return;
+        }
+
+        // Effacer la surbrillance du pas précédent
+        if (lastHighlightedStep >= 0 && lastHighlightedStep < MAX_STEPS) {
+            for (int track = 0; track < 4; track++) {
+                LinearLayout container = containers[track];
+                if (container != null && lastHighlightedStep < container.getChildCount()) {
+                    View cell = container.getChildAt(lastHighlightedStep);
+                    if (cell instanceof Button) {
+                        cell.setBackgroundColor(stepStates[track][lastHighlightedStep] ? 0xFFCEEF34 : 0xFFFFFFFF);
+                    }
+                }
+            }
+        }
+
+        // Appliquer la surbrillance sur le pas courant (tête de lecture)
+        if (currentStep >= 0 && currentStep < MAX_STEPS) {
+            for (int track = 0; track < 4; track++) {
+                LinearLayout container = containers[track];
+                if (container != null && currentStep < container.getChildCount()) {
+                    View cell = container.getChildAt(currentStep);
+                    if (cell instanceof Button) {
+                        boolean active = stepStates[track][currentStep];
+                        cell.setBackgroundColor(active ? 0xFFFF5252 : 0xFF81D4FA);
+                    }
+                }
+            }
+
+            // Déplacer automatiquement la grille (scrolling) pour suivre la tête de lecture
+            if (sequencerScrollView != null && containers[0] != null && currentStep < containers[0].getChildCount()) {
+                View targetCell = containers[0].getChildAt(currentStep);
+                if (targetCell != null) {
+                    int cellLeft = targetCell.getLeft();
+                    int cellWidth = targetCell.getWidth();
+                    int scrollWidth = sequencerScrollView.getWidth();
+
+                    if (scrollWidth > 0 && cellWidth > 0) {
+                        int targetScrollX = cellLeft + (cellWidth / 2) - (scrollWidth / 2);
+                        if (targetScrollX < 0) {
+                            targetScrollX = 0;
+                        }
+
+                        if (currentStep == 0) {
+                            sequencerScrollView.scrollTo(0, 0); // Réinitialisation instantanée au début du pattern
+                        } else {
+                            sequencerScrollView.smoothScrollTo(targetScrollX, 0); // Défilement fluide
+                        }
+                    }
+                }
+            }
+        }
+
+        lastHighlightedStep = currentStep;
+    }
+
+    private Button getSoundButtonForTrack(int trackIndex) {
+        if (trackIndex == 0) return findViewById(R.id.btn_select_sound_1);
+        if (trackIndex == 1) return findViewById(R.id.btn_select_sound_2);
+        if (trackIndex == 2) return findViewById(R.id.btn_select_sound_3);
+        if (trackIndex == 3) return findViewById(R.id.btn_select_sound_4);
+        return null;
+    }
 
     private final ActivityResultLauncher<Intent> soundPicker =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                     String fileName = result.getData().getStringExtra(SoundListActivity.EXTRA_SOUND_FILE);
-                    if (fileName != null && activeTrackForSoundPicker >= 0) {
+                    if (fileName != null && activeTrackForSoundPicker >= 0 && activeTrackForSoundPicker < 4) {
                         boolean ok = NativeAudio.loadTrackSound(activeTrackForSoundPicker, getAssets(), fileName);
                         if (ok) {
                             loadedTrackPath[activeTrackForSoundPicker] = fileName;
-                            if (activeTrackForSoundPicker == 0) track1SoundLoaded = true;
-                            if (activeTrackForSoundPicker == 1) track2SoundLoaded = true;
-                            if (activeTrackForSoundPicker == 2) track3SoundLoaded = true;
+                            trackSoundLoaded[activeTrackForSoundPicker] = true;
 
                             String shortName = fileName.substring(fileName.lastIndexOf('/') + 1);
-                            Button targetButton = null;
-                            if (activeTrackForSoundPicker == 0) targetButton = findViewById(R.id.btn_select_sound_1);
-                            if (activeTrackForSoundPicker == 1) targetButton = findViewById(R.id.btn_select_sound_2);
-                            if (activeTrackForSoundPicker == 2) targetButton = findViewById(R.id.btn_select_sound_3);
-
+                            Button targetButton = getSoundButtonForTrack(activeTrackForSoundPicker);
                             if (targetButton != null) {
                                 targetButton.setText(shortName);
                                 targetButton.setTextSize(9);
@@ -80,9 +202,16 @@ public class PatternActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_paterrn);
 
+        // Pré-ouverture du flux audio natif à latence minimale
+        NativeAudio.startSequencerStream();
+
         containers[0] = findViewById(R.id.container_track_1);
         containers[1] = findViewById(R.id.container_track_2);
         containers[2] = findViewById(R.id.container_track_3);
+        containers[3] = findViewById(R.id.container_track_4);
+
+        tvPatternName = findViewById(R.id.tv_pattern_name);
+        sequencerScrollView = findViewById(R.id.sequencerScrollView);
 
         playPauseButton = findViewById(R.id.btn_play_pause);
         ImageButton stopButton = findViewById(R.id.btn_stop);
@@ -92,49 +221,69 @@ public class PatternActivity extends AppCompatActivity {
 
         Button btnBpmMinus = findViewById(R.id.btn_bpm_minus);
         Button btnBpmPlus = findViewById(R.id.btn_bpm_plus);
+        Button btnTapTempo = findViewById(R.id.btn_tap_tempo);
+
+        btnTapTempo.setOnClickListener(v -> processTapTempo());
 
         Button btnSelectSound1 = findViewById(R.id.btn_select_sound_1);
         Button btnSelectSound2 = findViewById(R.id.btn_select_sound_2);
         Button btnSelectSound3 = findViewById(R.id.btn_select_sound_3);
+        Button btnSelectSound4 = findViewById(R.id.btn_select_sound_4);
 
-        btnSelectSound1.setOnClickListener(v -> {
-            activeTrackForSoundPicker = 0;
-            soundPicker.launch(new Intent(this, SoundListActivity.class));
-        });
-        btnSelectSound2.setOnClickListener(v -> {
-            activeTrackForSoundPicker = 1;
-            soundPicker.launch(new Intent(this, SoundListActivity.class));
-        });
-        btnSelectSound3.setOnClickListener(v -> {
-            activeTrackForSoundPicker = 2;
-            soundPicker.launch(new Intent(this, SoundListActivity.class));
-        });
+        btnSelectSound1.setOnClickListener(v -> { activeTrackForSoundPicker = 0; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
+        btnSelectSound2.setOnClickListener(v -> { activeTrackForSoundPicker = 1; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
+        btnSelectSound3.setOnClickListener(v -> { activeTrackForSoundPicker = 2; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
+        btnSelectSound4.setOnClickListener(v -> { activeTrackForSoundPicker = 3; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
+
+        volumeSeekBars[0] = findViewById(R.id.sb_volume_track_1);
+        volumeSeekBars[1] = findViewById(R.id.sb_volume_track_2);
+        volumeSeekBars[2] = findViewById(R.id.sb_volume_track_3);
+        volumeSeekBars[3] = findViewById(R.id.sb_volume_track_4);
+
+        for (int t = 0; t < 4; t++) {
+            final int trackIdx = t;
+            if (volumeSeekBars[t] != null) {
+                volumeSeekBars[t].setProgress((int) (trackVolumes[t] * 100));
+                volumeSeekBars[t].setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                        float vol = progress / 100.0f;
+                        trackVolumes[trackIdx] = vol;
+                        NativeAudio.setTrackVolume(trackIdx, vol);
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar seekBar) {}
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar seekBar) {}
+                });
+            }
+        }
 
         playPauseButton.setOnClickListener(v -> {
             if (!sequencerPlaying) {
-                if (!track1SoundLoaded) {
-                    NativeAudio.loadTrackSound(0, getAssets(), "sounds/KICK_1.wav");
-                    track1SoundLoaded = true;
-                    btnSelectSound1.setText("KICK_1.wav");
-                    btnSelectSound1.setTextSize(9);
-                }
-                if (!track2SoundLoaded) {
-                    NativeAudio.loadTrackSound(1, getAssets(), "sounds/SNARE_1.wav");
-                    track2SoundLoaded = true;
-                    btnSelectSound2.setText("SNARE_1.wav");
-                    btnSelectSound2.setTextSize(9);
-                }
-                if (!track3SoundLoaded) {
-                    NativeAudio.loadTrackSound(2, getAssets(), "sounds/SHAKER_3.wav");
-                    track3SoundLoaded = true;
-                    btnSelectSound3.setText("SHAKER_3.wav");
-                    btnSelectSound3.setTextSize(9);
+                for (int t = 0; t < 4; t++) {
+                    if (!trackSoundLoaded[t]) {
+                        NativeAudio.loadTrackSound(t, getAssets(), loadedTrackPath[t]);
+                        trackSoundLoaded[t] = true;
+                        Button targetButton = getSoundButtonForTrack(t);
+                        if (targetButton != null) {
+                            String shortName = loadedTrackPath[t].substring(loadedTrackPath[t].lastIndexOf('/') + 1);
+                            targetButton.setText(shortName);
+                            targetButton.setTextSize(9);
+                        }
+                    }
                 }
 
                 String currentText = tvBpm.getText().toString().replace(" bpm", "");
                 int currentBpm = Integer.parseInt(currentText);
                 NativeAudio.setSequencerBpm(currentBpm);
-                
+
+                if (metronomeState == METRONOME_STANDBY) {
+                    setMetronomeState(METRONOME_ON);
+                }
+
                 NativeAudio.startSequencerStream();
                 NativeAudio.setSequencerPlaying(true);
                 sequencerPlaying = true;
@@ -143,6 +292,10 @@ public class PatternActivity extends AppCompatActivity {
                 NativeAudio.setSequencerPlaying(false);
                 sequencerPlaying = false;
                 playPauseButton.setImageResource(R.drawable.ic_play_triangle);
+
+                if (metronomeState == METRONOME_ON) {
+                    setMetronomeState(METRONOME_STANDBY);
+                }
             }
         });
 
@@ -152,9 +305,14 @@ public class PatternActivity extends AppCompatActivity {
             NativeAudio.restartSequencer();
             sequencerPlaying = false;
             playPauseButton.setImageResource(R.drawable.ic_play_triangle);
-            metronomeOn = false;
-            NativeAudio.setMetronomeEnabled(false);
-            metronomeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF3B30));
+            updatePlayhead(-1);
+            if (sequencerScrollView != null) {
+                sequencerScrollView.scrollTo(0, 0);
+            }
+
+            if (metronomeState == METRONOME_ON) {
+                setMetronomeState(METRONOME_STANDBY);
+            }
         });
 
         buildGrid();
@@ -164,15 +322,15 @@ public class PatternActivity extends AppCompatActivity {
 
         // Dialogue pour changer le BPM au clic sur le texte "90 bpm"
         tvBpm.setOnClickListener(v -> {
-            androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this);
+            AlertDialog.Builder builder = new AlertDialog.Builder(this);
             builder.setTitle("Modifier le BPM (40 - 200)");
 
-            final android.widget.EditText input = new android.widget.EditText(this);
+            final EditText input = new EditText(this);
             input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             String currentText = tvBpm.getText().toString().replace(" bpm", "");
             input.setText(currentText);
             input.setSelection(input.getText().length());
-            
+
             builder.setView(input);
 
             builder.setPositiveButton("Valider", (dialog, which) -> {
@@ -202,14 +360,30 @@ public class PatternActivity extends AppCompatActivity {
 
         Button btnSavePattern = findViewById(R.id.btn_save_pattern);
         Button btnLoadPattern = findViewById(R.id.btn_load_pattern);
+        Button btnDeletePattern = findViewById(R.id.btn_delete_pattern);
+
+        Button btnMajPattern = findViewById(R.id.btn_maj_pattern);
+        Button btnCopyBeat = findViewById(R.id.btn_copy_beat);
+        Button btnClearPattern = findViewById(R.id.btn_clear_pattern);
 
         btnSavePattern.setOnClickListener(v -> savePatternToFile());
         btnLoadPattern.setOnClickListener(v -> loadPatternFromFile());
+        btnDeletePattern.setOnClickListener(v -> deletePatternFromFile());
+
+        btnMajPattern.setOnClickListener(v -> updateCurrentPatternFile());
+        btnCopyBeat.setOnClickListener(v -> copyBeatOneToMeasure());
+        btnClearPattern.setOnClickListener(v -> clearGridPattern());
 
         metronomeButton.setOnClickListener(v -> {
-            metronomeOn = !metronomeOn;
-            NativeAudio.setMetronomeEnabled(metronomeOn);
-            metronomeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(metronomeOn ? 0xFF34C759 : 0xFFFF3B30));
+            if (metronomeState == METRONOME_OFF) {
+                setMetronomeState(METRONOME_ON);
+                NativeAudio.startSequencerStream();
+            } else {
+                setMetronomeState(METRONOME_OFF);
+                if (!sequencerPlaying) {
+                    NativeAudio.stopSequencerStream();
+                }
+            }
         });
 
         metronomeButton.setOnLongClickListener(v -> {
@@ -222,18 +396,16 @@ public class PatternActivity extends AppCompatActivity {
             menu.setOnMenuItemClickListener(item -> {
                 String label = item.getTitle().toString();
                 String[] parts = label.split("/");
-                int numerator = Integer.parseInt(parts[0]);
-                int denominator = Integer.parseInt(parts[1]);
-                NativeAudio.setMetronomeTimeSignature(numerator, denominator);
-                
-                // Si la signature choisie est en /8 (comme 6/8 ou 12/8), c'est une mesure composée (ternaire par nature) -> subdivision = 3
-                // Si c'est en /4 (4/4, 2/4, 3/4), c'est du binaire -> subdivision = 4
-                if (denominator == 8) {
-                    currentSubdivision = 3;
+                currentNumerator = Integer.parseInt(parts[0]);
+                currentDenominator = Integer.parseInt(parts[1]);
+                NativeAudio.setMetronomeTimeSignature(currentNumerator, currentDenominator);
+
+                if (currentDenominator == 8) {
+                    currentSubdivision = 6;
                 } else {
-                    currentSubdivision = 4;
+                    currentSubdivision = 8;
                 }
-                
+
                 // Reconstruire immédiatement la grille selon le type de signature choisi
                 buildGrid();
                 return true;
@@ -244,46 +416,61 @@ public class PatternActivity extends AppCompatActivity {
     }
 
     private void buildGrid() {
-        // En binaire, 4 divisions par temps, on affiche 4 temps = 16 pas
-        // En ternaire, 3 divisions par temps, on affiche 4 temps = 12 pas
-        int totalSteps = (currentSubdivision == 4) ? 16 : 12;
-        
+        int totalSteps;
+        int beats;
+
+        if (currentDenominator == 8) {
+            currentSubdivision = 6; // 6 doubles croches par temps ternaire
+            totalSteps = currentNumerator * 2; // ex: 6/8 = 12 pas, 12/8 = 24 pas
+            beats = currentNumerator / 3;      // ex: 6/8 = 2 temps, 12/8 = 4 temps
+        } else {
+            currentSubdivision = 8; // 8 quadruples/doubles croches par temps binaire
+            totalSteps = currentNumerator * currentSubdivision; // ex: 4/4 = 32 pas, 3/4 = 24 pas, 2/4 = 16 pas
+            beats = currentNumerator;                            // ex: 4/4 = 4 temps, 3/4 = 3 temps, 2/4 = 2 temps
+        }
+
         NativeAudio.setSequencerSubdivision(currentSubdivision);
         NativeAudio.setSequencerLength(totalSteps);
 
         int marginPx = (int) (2 * getResources().getDisplayMetrics().density);
         int groupGapPx = marginPx * 4;
-        int cellSizePx = (int) (45 * getResources().getDisplayMetrics().density);
+        int cellSizePx = (int) (32 * getResources().getDisplayMetrics().density);
 
-        // --- GÉNÉRATION DES MARQUEURS DE TEMPS ---
+        // --- GÉNÉRATION DES MARQUEURS DE TEMPS PAR CROCHE ---
         LinearLayout timeMarkersContainer = findViewById(R.id.container_time_markers);
         if (timeMarkersContainer != null) {
             timeMarkersContainer.removeAllViews();
-            int beats = 4; // Toujours 4 temps principaux
-            for (int b = 0; b < beats; b++) {
-                TextView timeText = new TextView(this);
-                timeText.setText("Tps " + (b + 1));
-                timeText.setGravity(android.view.Gravity.CENTER);
-                timeText.setTextSize(12);
-                timeText.setTypeface(null, android.graphics.Typeface.BOLD);
-                timeText.setTextColor(0xFF000000);
 
-                // La largeur s'adapte dynamiquement (4 pas en binaire, 3 pas en ternaire)
-                int width = (cellSizePx * currentSubdivision) + (marginPx * 2 * currentSubdivision) + (b < beats - 1 ? groupGapPx - marginPx * 2 : 0);
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                        width, LinearLayout.LayoutParams.MATCH_PARENT);
-                timeText.setLayoutParams(params);
-                timeMarkersContainer.addView(timeText);
+            int crochesPerBeat = currentSubdivision / 2; // 4 croches par temps en binaire, 3 en ternaire
+            int crocheWidthPx = (cellSizePx * 2) + (marginPx * 4);
+
+            for (int b = 0; b < beats; b++) {
+                for (int c = 0; c < crochesPerBeat; c++) {
+                    TextView timeText = new TextView(this);
+                    timeText.setText((b + 1) + "." + (c + 1));
+                    timeText.setGravity(Gravity.CENTER);
+                    timeText.setTextSize(10);
+                    timeText.setTypeface(null, android.graphics.Typeface.BOLD);
+                    timeText.setTextColor(0xFFFFFFFF);
+
+                    boolean endOfGroup = (c == crochesPerBeat - 1) && (b < beats - 1);
+                    int width = crocheWidthPx + (endOfGroup ? groupGapPx - marginPx * 2 : 0);
+
+                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                            width, LinearLayout.LayoutParams.MATCH_PARENT);
+                    timeText.setLayoutParams(params);
+                    timeMarkersContainer.addView(timeText);
+                }
             }
         }
 
         // --- GÉNÉRATION DES PISTES ---
-        for (int track = 0; track < 3; track++) {
+        for (int track = 0; track < 4; track++) {
             LinearLayout container = containers[track];
             if (container == null) continue;
             container.removeAllViews();
 
-            java.util.Arrays.fill(stepStates[track], false);
+            Arrays.fill(stepStates[track], false);
 
             for (int i = 0; i < totalSteps; i++) {
                 NativeAudio.setTrackStepActive(track, i, false);
@@ -330,12 +517,11 @@ public class PatternActivity extends AppCompatActivity {
                         tvBpm.setText(nextBpm + " bpm");
                         executionCount++;
 
-                        // Calcul de l'intervalle dynamique (plus on reste appuyé, plus ça accélère)
-                        long nextDelay = 250; // Délai initial (250ms)
+                        long nextDelay = 250;
                         if (executionCount > 15) {
-                            nextDelay = 30;  // Très rapide après 15 répétitions
+                            nextDelay = 30;
                         } else if (executionCount > 6) {
-                            nextDelay = 80;  // Vitesse intermédiaire
+                            nextDelay = 80;
                         }
 
                         handler.postDelayed(this, nextDelay);
@@ -346,11 +532,9 @@ public class PatternActivity extends AppCompatActivity {
 
         button.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
-                case android.view.MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_DOWN:
                     handler.removeCallbacks(runnable);
-                    // Réinitialiser le compteur d'exécutions au début du clic
                     try {
-                        // Exécuter un premier coup immédiatement au clic simple
                         String currentText = tvBpm.getText().toString().replace(" bpm", "");
                         int currentBpm = Integer.parseInt(currentText);
                         int nextBpm = currentBpm + direction;
@@ -359,14 +543,13 @@ public class PatternActivity extends AppCompatActivity {
                             tvBpm.setText(nextBpm + " bpm");
                         }
                     } catch (NumberFormatException ignored) {}
-                    
-                    // Lancer la répétition après un léger délai de maintien (400ms)
+
                     handler.postDelayed(runnable, 400);
                     v.setPressed(true);
                     return true;
 
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
                     handler.removeCallbacks(runnable);
                     v.setPressed(false);
                     return true;
@@ -375,11 +558,159 @@ public class PatternActivity extends AppCompatActivity {
         });
     }
 
+    private void processTapTempo() {
+        long now = SystemClock.elapsedRealtime();
+
+        if (!tapTimestamps.isEmpty()) {
+            long lastTap = tapTimestamps.get(tapTimestamps.size() - 1);
+            if (now - lastTap > 2000) {
+                tapTimestamps.clear();
+            }
+        }
+
+        tapTimestamps.add(now);
+
+        if (tapTimestamps.size() > 5) {
+            tapTimestamps.remove(0);
+        }
+
+        if (tapTimestamps.size() >= 2) {
+            long totalDiff = 0;
+            int count = tapTimestamps.size() - 1;
+            for (int i = 0; i < count; i++) {
+                totalDiff += (tapTimestamps.get(i + 1) - tapTimestamps.get(i));
+            }
+            double avgIntervalMs = (double) totalDiff / count;
+            if (avgIntervalMs > 0) {
+                int newBpm = (int) Math.round(60000.0 / avgIntervalMs);
+                if (newBpm >= 40 && newBpm <= 200) {
+                    NativeAudio.setSequencerBpm(newBpm);
+                    tvBpm.setText(newBpm + " bpm");
+                }
+            }
+        }
+    }
+
+    private void updateCurrentPatternFile() {
+        String filename = tvPatternName != null ? tvPatternName.getText().toString().trim() : "Pattern Beat 1";
+        if (filename.isEmpty() || filename.equalsIgnoreCase("Pattern Beat 1")) {
+            filename = "Pattern Beat 1.pbt";
+        }
+        if (!filename.endsWith(".pbt")) {
+            filename += ".pbt";
+        }
+
+        try {
+            JSONObject root = new JSONObject();
+            root.put("version", 1);
+
+            String currentText = tvBpm.getText().toString().replace(" bpm", "");
+            root.put("bpm", Integer.parseInt(currentText));
+            root.put("numerator", currentNumerator);
+            root.put("denominator", currentDenominator);
+            root.put("subdivision", currentSubdivision);
+
+            int totalSteps;
+            if (currentDenominator == 8) {
+                totalSteps = currentNumerator * 2;
+            } else {
+                totalSteps = currentNumerator * currentSubdivision;
+            }
+            root.put("totalSteps", totalSteps);
+
+            JSONArray tracksArray = new JSONArray();
+            for (int t = 0; t < 4; t++) {
+                JSONObject trackObj = new JSONObject();
+                trackObj.put("trackIndex", t);
+                trackObj.put("soundFile", loadedTrackPath[t]);
+                trackObj.put("volume", trackVolumes[t]);
+
+                JSONArray stepsArray = new JSONArray();
+                for (int s = 0; s < totalSteps; s++) {
+                    stepsArray.put(stepStates[t][s]);
+                }
+                trackObj.put("steps", stepsArray);
+                tracksArray.put(trackObj);
+            }
+            root.put("tracks", tracksArray);
+
+            File dir = new File(getExternalFilesDir(null), "SqNat");
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+
+            File file = new File(dir, filename);
+            FileWriter writer = new FileWriter(file);
+            writer.write(root.toString(2));
+            writer.close();
+
+            if (tvPatternName != null) {
+                tvPatternName.setText(file.getName());
+            }
+
+            Toast.makeText(this, "Pattern '" + file.getName() + "' mis à jour !", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Erreur de mise à jour: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void clearGridPattern() {
+        int totalSteps = (currentDenominator == 8) ? (currentNumerator * 2) : (currentNumerator * currentSubdivision);
+
+        for (int track = 0; track < 4; track++) {
+            Arrays.fill(stepStates[track], false);
+            for (int i = 0; i < totalSteps; i++) {
+                NativeAudio.setTrackStepActive(track, i, false);
+            }
+            LinearLayout container = containers[track];
+            if (container != null) {
+                for (int s = 0; s < container.getChildCount(); s++) {
+                    View cell = container.getChildAt(s);
+                    if (cell instanceof Button) {
+                        cell.setBackgroundColor(0xFFFFFFFF);
+                    }
+                }
+            }
+        }
+        updatePlayhead(-1);
+        Toast.makeText(this, "Grille effacée !", Toast.LENGTH_SHORT).show();
+    }
+
+    private void copyBeatOneToMeasure() {
+        int beatStepCount = currentSubdivision; // 8 en binaire, 6 en ternaire
+        int totalSteps = (currentDenominator == 8) ? (currentNumerator * 2) : (currentNumerator * currentSubdivision);
+
+        for (int track = 0; track < 4; track++) {
+            boolean[] beat1Steps = new boolean[beatStepCount];
+            for (int s = 0; s < beatStepCount && s < totalSteps; s++) {
+                beat1Steps[s] = stepStates[track][s];
+            }
+
+            for (int s = beatStepCount; s < totalSteps; s++) {
+                boolean active = beat1Steps[s % beatStepCount];
+                stepStates[track][s] = active;
+                NativeAudio.setTrackStepActive(track, s, active);
+            }
+
+            LinearLayout container = containers[track];
+            if (container != null) {
+                for (int s = beatStepCount; s < totalSteps && s < container.getChildCount(); s++) {
+                    View cell = container.getChildAt(s);
+                    if (cell instanceof Button) {
+                        cell.setBackgroundColor(stepStates[track][s] ? 0xFFCEEF34 : 0xFFFFFFFF);
+                    }
+                }
+            }
+        }
+
+        Toast.makeText(this, "Temps 1 copié sur toute la mesure !", Toast.LENGTH_SHORT).show();
+    }
+
     private void savePatternToFile() {
-        androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Nommer le pattern");
 
-        final android.widget.EditText input = new android.widget.EditText(this);
+        final EditText input = new EditText(this);
         input.setHint("mon_rythme");
         builder.setView(input);
 
@@ -394,23 +725,31 @@ public class PatternActivity extends AppCompatActivity {
             }
 
             try {
-                org.json.JSONObject root = new org.json.JSONObject();
+                JSONObject root = new JSONObject();
                 root.put("version", 1);
-                
+
                 String currentText = tvBpm.getText().toString().replace(" bpm", "");
                 root.put("bpm", Integer.parseInt(currentText));
+                root.put("numerator", currentNumerator);
+                root.put("denominator", currentDenominator);
                 root.put("subdivision", currentSubdivision);
-                
-                int totalSteps = (currentSubdivision == 4) ? 16 : 12;
+
+                int totalSteps;
+                if (currentDenominator == 8) {
+                    totalSteps = currentNumerator * 2;
+                } else {
+                    totalSteps = currentNumerator * currentSubdivision;
+                }
                 root.put("totalSteps", totalSteps);
 
-                org.json.JSONArray tracksArray = new org.json.JSONArray();
-                for (int t = 0; t < 3; t++) {
-                    org.json.JSONObject trackObj = new org.json.JSONObject();
+                JSONArray tracksArray = new JSONArray();
+                for (int t = 0; t < 4; t++) {
+                    JSONObject trackObj = new JSONObject();
                     trackObj.put("trackIndex", t);
                     trackObj.put("soundFile", loadedTrackPath[t]);
+                    trackObj.put("volume", trackVolumes[t]);
 
-                    org.json.JSONArray stepsArray = new org.json.JSONArray();
+                    JSONArray stepsArray = new JSONArray();
                     for (int s = 0; s < totalSteps; s++) {
                         stepsArray.put(stepStates[t][s]);
                     }
@@ -419,15 +758,19 @@ public class PatternActivity extends AppCompatActivity {
                 }
                 root.put("tracks", tracksArray);
 
-                java.io.File dir = new java.io.File(getExternalFilesDir(null), "SqNat");
+                File dir = new File(getExternalFilesDir(null), "SqNat");
                 if (!dir.exists()) {
                     dir.mkdirs();
                 }
 
-                java.io.File file = new java.io.File(dir, filename);
-                java.io.FileWriter writer = new java.io.FileWriter(file);
+                File file = new File(dir, filename);
+                FileWriter writer = new FileWriter(file);
                 writer.write(root.toString(2));
                 writer.close();
+
+                if (tvPatternName != null) {
+                    tvPatternName.setText(file.getName());
+                }
 
                 Toast.makeText(this, "Sauvegardé sous " + filename + " !", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
@@ -439,13 +782,13 @@ public class PatternActivity extends AppCompatActivity {
     }
 
     private void loadPatternFromFile() {
-        java.io.File dir = new java.io.File(getExternalFilesDir(null), "SqNat");
+        File dir = new File(getExternalFilesDir(null), "SqNat");
         if (!dir.exists() || dir.listFiles() == null || dir.listFiles().length == 0) {
             Toast.makeText(this, "Aucun pattern trouvé dans le dossier SqNat", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        final java.io.File[] files = dir.listFiles((d, name) -> name.endsWith(".pbt"));
+        final File[] files = dir.listFiles((d, name) -> name.endsWith(".pbt"));
         if (files == null || files.length == 0) {
             Toast.makeText(this, "Aucun fichier .pbt trouvé", Toast.LENGTH_SHORT).show();
             return;
@@ -456,18 +799,64 @@ public class PatternActivity extends AppCompatActivity {
             fileNames[i] = files[i].getName();
         }
 
-        androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Sélectionner un pattern à charger");
         builder.setItems(fileNames, (dialog, which) -> {
-            java.io.File selectedFile = files[which];
+            File selectedFile = files[which];
             executeLoad(selectedFile);
         });
         builder.show();
     }
 
-    private void executeLoad(java.io.File file) {
+    private void deletePatternFromFile() {
+        File dir = new File(getExternalFilesDir(null), "SqNat");
+        if (!dir.exists() || dir.listFiles() == null || dir.listFiles().length == 0) {
+            Toast.makeText(this, "Aucun pattern trouvé dans le dossier SqNat", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final File[] files = dir.listFiles((d, name) -> name.endsWith(".pbt"));
+        if (files == null || files.length == 0) {
+            Toast.makeText(this, "Aucun fichier .pbt trouvé", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String[] fileNames = new String[files.length];
+        for (int i = 0; i < files.length; i++) {
+            fileNames[i] = files[i].getName();
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Sélectionner un pattern à supprimer");
+        builder.setItems(fileNames, (dialog, which) -> {
+            File selectedFile = files[which];
+            confirmAndDeleteFile(selectedFile);
+        });
+        builder.setNegativeButton("Annuler", (dialog, which) -> dialog.cancel());
+        builder.show();
+    }
+
+    private void confirmAndDeleteFile(File file) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Confirmer la suppression");
+        builder.setMessage("Voulez-vous vraiment supprimer " + file.getName() + " ?");
+        builder.setPositiveButton("Supprimer", (dialog, which) -> {
+            if (file.delete()) {
+                if (tvPatternName != null && file.getName().equalsIgnoreCase(tvPatternName.getText().toString())) {
+                    tvPatternName.setText("Pattern Beat 1");
+                }
+                Toast.makeText(this, "Pattern '" + file.getName() + "' supprimé !", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Impossible de supprimer le fichier", Toast.LENGTH_SHORT).show();
+            }
+        });
+        builder.setNegativeButton("Annuler", (dialog, which) -> dialog.cancel());
+        builder.show();
+    }
+
+    private void executeLoad(File file) {
         try {
-            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file));
+            BufferedReader reader = new BufferedReader(new FileReader(file));
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
@@ -475,47 +864,71 @@ public class PatternActivity extends AppCompatActivity {
             }
             reader.close();
 
-            org.json.JSONObject root = new org.json.JSONObject(sb.toString());
+            JSONObject root = new JSONObject(sb.toString());
             int bpm = root.getInt("bpm");
             tvBpm.setText(bpm + " bpm");
             NativeAudio.setSequencerBpm(bpm);
 
-            // Charger la subdivision si présente dans le fichier (défaut à 4 sinon)
-            if (root.has("subdivision")) {
-                currentSubdivision = root.getInt("subdivision");
+            // Charger la signature si présente (défaut selon la subdivision sinon)
+            if (root.has("numerator") && root.has("denominator")) {
+                currentNumerator = root.getInt("numerator");
+                currentDenominator = root.getInt("denominator");
+            } else if (root.has("subdivision")) {
+                int oldSub = root.getInt("subdivision");
+                if (oldSub == 3 || oldSub == 6) {
+                    currentNumerator = 6;
+                    currentDenominator = 8;
+                } else {
+                    currentNumerator = 4;
+                    currentDenominator = 4;
+                }
             } else {
-                currentSubdivision = 4;
+                currentNumerator = 4;
+                currentDenominator = 4;
             }
 
-            int totalSteps = (currentSubdivision == 4) ? 16 : 12;
+            if (currentDenominator == 8) {
+                currentSubdivision = 6;
+            } else {
+                currentSubdivision = 8;
+            }
 
-            org.json.JSONArray tracksArray = root.getJSONArray("tracks");
+            NativeAudio.setMetronomeTimeSignature(currentNumerator, currentDenominator);
+
+            int totalSteps = (currentDenominator == 8) ? (currentNumerator * 2) : (currentNumerator * currentSubdivision);
+
+            // Reconstruire la grille AVANT de restaurer sons/steps : buildGrid() réinitialise
+            // stepStates et les steps natifs à false, donc si elle est appelée après avoir
+            // restauré le pattern, elle écrase tout ce qu'on vient de charger.
+            buildGrid();
+
+            JSONArray tracksArray = root.getJSONArray("tracks");
             for (int i = 0; i < tracksArray.length(); i++) {
-                org.json.JSONObject trackObj = tracksArray.getJSONObject(i);
+                JSONObject trackObj = tracksArray.getJSONObject(i);
                 int trackIndex = trackObj.getInt("trackIndex");
+                if (trackIndex < 0 || trackIndex >= 4) continue;
+
                 String soundFile = trackObj.getString("soundFile");
 
                 loadedTrackPath[trackIndex] = soundFile;
                 NativeAudio.loadTrackSound(trackIndex, getAssets(), soundFile);
+                trackSoundLoaded[trackIndex] = true;
 
-                if (trackIndex == 0) track1SoundLoaded = true;
-                if (trackIndex == 1) track2SoundLoaded = true;
-                if (trackIndex == 2) track3SoundLoaded = true;
+                float vol = trackObj.has("volume") ? (float) trackObj.getDouble("volume") : 1.0f;
+                trackVolumes[trackIndex] = vol;
+                NativeAudio.setTrackVolume(trackIndex, vol);
+                if (volumeSeekBars[trackIndex] != null) {
+                    volumeSeekBars[trackIndex].setProgress((int) (vol * 100));
+                }
 
                 String shortName = soundFile.substring(soundFile.lastIndexOf('/') + 1);
-                Button targetButton = null;
-                if (trackIndex == 0) targetButton = findViewById(R.id.btn_select_sound_1);
-                if (trackIndex == 1) targetButton = findViewById(R.id.btn_select_sound_2);
-                if (trackIndex == 2) targetButton = findViewById(R.id.btn_select_sound_3);
+                Button targetButton = getSoundButtonForTrack(trackIndex);
                 if (targetButton != null) {
                     targetButton.setText(shortName);
                     targetButton.setTextSize(9);
                 }
 
-                // Réinitialiser d'abord toute la ligne d'état pour la sécurité
-                java.util.Arrays.fill(stepStates[trackIndex], false);
-
-                org.json.JSONArray stepsArray = trackObj.getJSONArray("steps");
+                JSONArray stepsArray = trackObj.getJSONArray("steps");
                 for (int s = 0; s < stepsArray.length() && s < totalSteps; s++) {
                     boolean active = stepsArray.getBoolean(s);
                     stepStates[trackIndex][s] = active;
@@ -523,15 +936,12 @@ public class PatternActivity extends AppCompatActivity {
                 }
             }
 
-            // Forcer la reconstruction graphique complète de la grille selon la subdivision chargée
-            buildGrid();
-
-            // Restaurer visuellement l'état des cases après reconstruction
-            for (int track = 0; track < 3; track++) {
+            // Restaurer visuellement l'état des cases (la grille a déjà été reconstruite plus haut)
+            for (int track = 0; track < 4; track++) {
                 LinearLayout container = containers[track];
                 if (container != null) {
                     for (int s = 0; s < totalSteps; s++) {
-                        android.view.View cell = container.getChildAt(s);
+                        View cell = container.getChildAt(s);
                         if (cell instanceof Button) {
                             cell.setBackgroundColor(stepStates[track][s] ? 0xFFCEEF34 : 0xFFFFFFFF);
                         }
@@ -540,8 +950,26 @@ public class PatternActivity extends AppCompatActivity {
             }
 
             Toast.makeText(this, "Pattern '" + file.getName() + "' chargé !", Toast.LENGTH_SHORT).show();
+            if (tvPatternName != null) {
+                tvPatternName.setText(file.getName());
+            }
         } catch (Exception e) {
             Toast.makeText(this, "Erreur de chargement: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Pré-ouverture du flux audio à latence ultra-faible pour réponse instantanée (< 5ms) au clic sur Play
+        NativeAudio.startSequencerStream();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (!sequencerPlaying && metronomeState == METRONOME_OFF) {
+            NativeAudio.stopSequencerStream();
         }
     }
 
