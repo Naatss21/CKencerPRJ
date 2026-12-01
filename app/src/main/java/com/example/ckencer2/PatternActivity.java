@@ -1,10 +1,12 @@
 package com.example.ckencer2;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -45,15 +47,18 @@ public class PatternActivity extends AppCompatActivity {
     private int currentNumerator = 4;
     private int currentDenominator = 4;
     private int currentSubdivision = 8; // 8 = Binaire, 6 = Ternaire
+    private int currentPatternSlot = 0; // 0 = Pattern A, 1 = Pattern B
 
     private static final int METRONOME_OFF = 0;
     private static final int METRONOME_ON = 1;
     private static final int METRONOME_STANDBY = 2;
 
     private int metronomeState = METRONOME_OFF;
+    private boolean recordModeOn = false;
 
     private ImageButton metronomeButton;
     private ImageButton playPauseButton;
+    private ImageButton btnRecord;
     private boolean sequencerPlaying = false;
 
     private void setMetronomeState(int newState) {
@@ -88,6 +93,9 @@ public class PatternActivity extends AppCompatActivity {
     private final boolean[] trackSoundLoaded = new boolean[4];
     private final float[] trackVolumes = new float[]{1.0f, 1.0f, 1.0f, 1.0f};
     private final SeekBar[] volumeSeekBars = new SeekBar[4];
+    private final float[] trackPans = new float[]{0.0f, 0.0f, 0.0f, 0.0f};
+    private final SeekBar[] panSeekBars = new SeekBar[4];
+    private final TrackFxState[] trackFxStates = new TrackFxState[4];
 
     private TextView beatIndicatorLabel;
     private TextView tvBpm;
@@ -99,7 +107,35 @@ public class PatternActivity extends AppCompatActivity {
         public void run() {
             int beatIndex = NativeAudio.getMetronomeBeatIndex();
             int beatsPerMeasure = NativeAudio.getMetronomeBeatsPerMeasure();
-            beatIndicatorLabel.setText((beatIndex + 1) + "/" + beatsPerMeasure);
+            if (beatIndicatorLabel != null) {
+                beatIndicatorLabel.setText((beatIndex + 1) + "/" + beatsPerMeasure);
+            }
+
+            boolean playing = NativeAudio.isSequencerPlaying();
+            if (sequencerPlaying != playing) {
+                sequencerPlaying = playing;
+                if (playPauseButton != null) {
+                    playPauseButton.setImageResource(sequencerPlaying ? R.drawable.ic_pause_bars : R.drawable.ic_play_triangle);
+                }
+                AudioPlaybackService.startOrUpdateService(PatternActivity.this, sequencerPlaying, tvPatternName != null ? tvPatternName.getText().toString() : "Pattern Beat 1");
+            }
+
+            int nativeBpm = NativeAudio.getSequencerBpm();
+            if (nativeBpm >= 40 && nativeBpm <= 200 && tvBpm != null) {
+                String currentText = tvBpm.getText().toString().replace(" bpm", "");
+                try {
+                    int uiBpm = Integer.parseInt(currentText);
+                    if (uiBpm != nativeBpm) {
+                        tvBpm.setText(nativeBpm + " bpm");
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+
+            boolean metroEnabled = NativeAudio.getMetronomeEnabled();
+            int expectedMetroState = metroEnabled ? METRONOME_ON : (sequencerPlaying ? METRONOME_STANDBY : METRONOME_OFF);
+            if (metronomeState != expectedMetroState) {
+                setMetronomeState(expectedMetroState);
+            }
 
             int currentStep = sequencerPlaying ? NativeAudio.getSequencerCurrentStep() : -1;
             updatePlayhead(currentStep);
@@ -185,6 +221,7 @@ public class PatternActivity extends AppCompatActivity {
                             trackSoundLoaded[activeTrackForSoundPicker] = true;
 
                             String shortName = fileName.substring(fileName.lastIndexOf('/') + 1);
+                            shortName = NativeAudio.stripExtension(shortName);
                             Button targetButton = getSoundButtonForTrack(activeTrackForSoundPicker);
                             if (targetButton != null) {
                                 targetButton.setText(shortName);
@@ -211,13 +248,32 @@ public class PatternActivity extends AppCompatActivity {
         containers[3] = findViewById(R.id.container_track_4);
 
         tvPatternName = findViewById(R.id.tv_pattern_name);
+        Button btnToggleSlot = findViewById(R.id.btn_toggle_pattern_slot);
+        if (btnToggleSlot != null) {
+            btnToggleSlot.setOnClickListener(v -> {
+                currentPatternSlot = (currentPatternSlot == 0) ? 1 : 0;
+                btnToggleSlot.setText(currentPatternSlot == 0 ? "Édition : Pattern A" : "Édition : Pattern B");
+                btnToggleSlot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(currentPatternSlot == 0 ? 0xFF007AFF : 0xFF5856D6));
+                NativeAudio.requestPatternSwitch(currentPatternSlot);
+                Toast.makeText(this, "Basculé sur " + (currentPatternSlot == 0 ? "Pattern A" : "Pattern B"), Toast.LENGTH_SHORT).show();
+            });
+        }
+
         sequencerScrollView = findViewById(R.id.sequencerScrollView);
 
         playPauseButton = findViewById(R.id.btn_play_pause);
         ImageButton stopButton = findViewById(R.id.btn_stop);
+        btnRecord = findViewById(R.id.btn_record);
         metronomeButton = findViewById(R.id.btn_metronome);
         beatIndicatorLabel = findViewById(R.id.beatIndicatorLabel);
         tvBpm = findViewById(R.id.tv_bpm);
+
+        if (btnRecord != null) {
+            btnRecord.setOnClickListener(v -> {
+                recordModeOn = !recordModeOn;
+                btnRecord.setBackgroundTintList(android.content.res.ColorStateList.valueOf(recordModeOn ? 0xFFFF3B30 : 0xFF000000));
+            });
+        }
 
         Button btnBpmMinus = findViewById(R.id.btn_bpm_minus);
         Button btnBpmPlus = findViewById(R.id.btn_bpm_plus);
@@ -230,10 +286,36 @@ public class PatternActivity extends AppCompatActivity {
         Button btnSelectSound3 = findViewById(R.id.btn_select_sound_3);
         Button btnSelectSound4 = findViewById(R.id.btn_select_sound_4);
 
+        for (int t = 0; t < 4; t++) {
+            trackFxStates[t] = new TrackFxState();
+            NativeAudio.setTrackEqEnabled(t, trackFxStates[t].eqEnabled);
+            NativeAudio.setTrackReverbEnabled(t, trackFxStates[t].reverbEnabled);
+            NativeAudio.setTrackDelayEnabled(t, trackFxStates[t].delayEnabled);
+            NativeAudio.setTrackReverbParams(t, trackFxStates[t].reverbMix, trackFxStates[t].reverbRoomSize, trackFxStates[t].reverbDamping);
+            NativeAudio.setTrackDelayParams(t, trackFxStates[t].delayMix, trackFxStates[t].delayTimeMs, trackFxStates[t].delayFeedback);
+            for (int b = 0; b < 4; b++) {
+                NativeAudio.setTrackEqBand(t, b, trackFxStates[t].eqBands[b].type, trackFxStates[t].eqBands[b].freq, trackFxStates[t].eqBands[b].gainDb, trackFxStates[t].eqBands[b].slope);
+            }
+        }
+
         btnSelectSound1.setOnClickListener(v -> { activeTrackForSoundPicker = 0; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
         btnSelectSound2.setOnClickListener(v -> { activeTrackForSoundPicker = 1; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
         btnSelectSound3.setOnClickListener(v -> { activeTrackForSoundPicker = 2; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
         btnSelectSound4.setOnClickListener(v -> { activeTrackForSoundPicker = 3; soundPicker.launch(new Intent(this, SoundListActivity.class)); });
+
+        btnSelectSound1.setOnLongClickListener(v -> { openEffectsRackDialog(0); return true; });
+        btnSelectSound2.setOnLongClickListener(v -> { openEffectsRackDialog(1); return true; });
+        btnSelectSound3.setOnLongClickListener(v -> { openEffectsRackDialog(2); return true; });
+        btnSelectSound4.setOnLongClickListener(v -> { openEffectsRackDialog(3); return true; });
+
+        int[] padIds = new int[]{R.id.btn_pad_track_1, R.id.btn_pad_track_2, R.id.btn_pad_track_3, R.id.btn_pad_track_4};
+        for (int t = 0; t < 4; t++) {
+            final int trackIdx = t;
+            Button padBtn = findViewById(padIds[t]);
+            if (padBtn != null) {
+                padBtn.setOnClickListener(v -> handlePadTrigger(trackIdx));
+            }
+        }
 
         volumeSeekBars[0] = findViewById(R.id.sb_volume_track_1);
         volumeSeekBars[1] = findViewById(R.id.sb_volume_track_2);
@@ -261,6 +343,50 @@ public class PatternActivity extends AppCompatActivity {
             }
         }
 
+        panSeekBars[0] = findViewById(R.id.sb_pan_track_1);
+        panSeekBars[1] = findViewById(R.id.sb_pan_track_2);
+        panSeekBars[2] = findViewById(R.id.sb_pan_track_3);
+        panSeekBars[3] = findViewById(R.id.sb_pan_track_4);
+
+        for (int t = 0; t < 4; t++) {
+            final int trackIdx = t;
+            if (panSeekBars[t] != null) {
+                int initialProgress = (int) ((trackPans[t] + 1.0f) * 100);
+                panSeekBars[t].setProgress(initialProgress);
+
+                GestureDetector gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        panSeekBars[trackIdx].setProgress(100);
+                        trackPans[trackIdx] = 0.0f;
+                        NativeAudio.setTrackPan(trackIdx, 0.0f);
+                        Toast.makeText(PatternActivity.this, "Pan piste " + (trackIdx + 1) + " centré", Toast.LENGTH_SHORT).show();
+                        return true;
+                    }
+                });
+
+                panSeekBars[t].setOnTouchListener((v, event) -> {
+                    gestureDetector.onTouchEvent(event);
+                    return false;
+                });
+
+                panSeekBars[t].setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                        float pan = (progress - 100) / 100.0f;
+                        trackPans[trackIdx] = pan;
+                        NativeAudio.setTrackPan(trackIdx, pan);
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar seekBar) {}
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar seekBar) {}
+                });
+            }
+        }
+
         playPauseButton.setOnClickListener(v -> {
             if (!sequencerPlaying) {
                 for (int t = 0; t < 4; t++) {
@@ -270,6 +396,7 @@ public class PatternActivity extends AppCompatActivity {
                         Button targetButton = getSoundButtonForTrack(t);
                         if (targetButton != null) {
                             String shortName = loadedTrackPath[t].substring(loadedTrackPath[t].lastIndexOf('/') + 1);
+                            shortName = NativeAudio.stripExtension(shortName);
                             targetButton.setText(shortName);
                             targetButton.setTextSize(9);
                         }
@@ -288,6 +415,7 @@ public class PatternActivity extends AppCompatActivity {
                 NativeAudio.setSequencerPlaying(true);
                 sequencerPlaying = true;
                 playPauseButton.setImageResource(R.drawable.ic_pause_bars);
+                AudioPlaybackService.startOrUpdateService(this, true, tvPatternName != null ? tvPatternName.getText().toString() : "Pattern Beat 1");
             } else {
                 NativeAudio.setSequencerPlaying(false);
                 sequencerPlaying = false;
@@ -296,6 +424,7 @@ public class PatternActivity extends AppCompatActivity {
                 if (metronomeState == METRONOME_ON) {
                     setMetronomeState(METRONOME_STANDBY);
                 }
+                AudioPlaybackService.startOrUpdateService(this, false, tvPatternName != null ? tvPatternName.getText().toString() : "Pattern Beat 1");
             }
         });
 
@@ -313,6 +442,7 @@ public class PatternActivity extends AppCompatActivity {
             if (metronomeState == METRONOME_ON) {
                 setMetronomeState(METRONOME_STANDBY);
             }
+            AudioPlaybackService.stopService(this);
         });
 
         buildGrid();
@@ -391,6 +521,7 @@ public class PatternActivity extends AppCompatActivity {
             menu.getMenu().add("4/4");
             menu.getMenu().add("2/4");
             menu.getMenu().add("3/4");
+            menu.getMenu().add("8/4");
             menu.getMenu().add("6/8");
             menu.getMenu().add("12/8");
             menu.setOnMenuItemClickListener(item -> {
@@ -591,6 +722,40 @@ public class PatternActivity extends AppCompatActivity {
         }
     }
 
+    private void handlePadTrigger(int trackIndex) {
+        if (trackIndex < 0 || trackIndex >= 4) return;
+
+        if (!trackSoundLoaded[trackIndex]) {
+            NativeAudio.loadTrackSound(trackIndex, getAssets(), loadedTrackPath[trackIndex]);
+            trackSoundLoaded[trackIndex] = true;
+        }
+
+        // Jouer le son de la piste immédiatement
+        NativeAudio.triggerTrackSound(trackIndex);
+
+        // Si le mode enregistrement est actif (1) ET que le séquenceur est en lecture
+        if (recordModeOn && sequencerPlaying) {
+            int currentStep = NativeAudio.getSequencerCurrentStep();
+            if (currentStep >= 0 && currentStep < MAX_STEPS) {
+                stepStates[trackIndex][currentStep] = true;
+                NativeAudio.setTrackStepActive(trackIndex, currentStep, true);
+
+                LinearLayout container = containers[trackIndex];
+                if (container != null && currentStep < container.getChildCount()) {
+                    View cell = container.getChildAt(currentStep);
+                    if (cell instanceof Button) {
+                        cell.setBackgroundColor(0xFFCEEF34);
+                    }
+                }
+            }
+        }
+    }
+
+    private void openEffectsRackDialog(int trackIndex) {
+        EffectsRackDialog rackDialog = new EffectsRackDialog(this, trackIndex, trackFxStates[trackIndex]);
+        rackDialog.show();
+    }
+
     private void updateCurrentPatternFile() {
         String filename = tvPatternName != null ? tvPatternName.getText().toString().trim() : "Pattern Beat 1";
         if (filename.isEmpty() || filename.equalsIgnoreCase("Pattern Beat 1")) {
@@ -624,12 +789,39 @@ public class PatternActivity extends AppCompatActivity {
                 trackObj.put("trackIndex", t);
                 trackObj.put("soundFile", loadedTrackPath[t]);
                 trackObj.put("volume", trackVolumes[t]);
+                trackObj.put("pan", trackPans[t]);
 
                 JSONArray stepsArray = new JSONArray();
                 for (int s = 0; s < totalSteps; s++) {
                     stepsArray.put(stepStates[t][s]);
                 }
                 trackObj.put("steps", stepsArray);
+
+                JSONObject fxObj = new JSONObject();
+                fxObj.put("majSaved", true);
+                fxObj.put("eqEnabled", trackFxStates[t].eqEnabled);
+                fxObj.put("reverbEnabled", trackFxStates[t].reverbEnabled);
+                fxObj.put("reverbMix", trackFxStates[t].reverbMix);
+                fxObj.put("reverbRoomSize", trackFxStates[t].reverbRoomSize);
+                fxObj.put("reverbDamping", trackFxStates[t].reverbDamping);
+
+                fxObj.put("delayEnabled", trackFxStates[t].delayEnabled);
+                fxObj.put("delayMix", trackFxStates[t].delayMix);
+                fxObj.put("delayTimeMs", trackFxStates[t].delayTimeMs);
+                fxObj.put("delayFeedback", trackFxStates[t].delayFeedback);
+
+                JSONArray eqArray = new JSONArray();
+                for (int b = 0; b < 4; b++) {
+                    JSONObject bObj = new JSONObject();
+                    bObj.put("type", trackFxStates[t].eqBands[b].type);
+                    bObj.put("freq", trackFxStates[t].eqBands[b].freq);
+                    bObj.put("gain", trackFxStates[t].eqBands[b].gainDb);
+                    bObj.put("slope", trackFxStates[t].eqBands[b].slope);
+                    eqArray.put(bObj);
+                }
+                fxObj.put("eqBands", eqArray);
+                trackObj.put("fx", fxObj);
+
                 tracksArray.put(trackObj);
             }
             root.put("tracks", tracksArray);
@@ -645,10 +837,20 @@ public class PatternActivity extends AppCompatActivity {
             writer.close();
 
             if (tvPatternName != null) {
-                tvPatternName.setText(file.getName());
+                tvPatternName.setText(NativeAudio.stripExtension(file.getName()));
             }
 
-            Toast.makeText(this, "Pattern '" + file.getName() + "' mis à jour !", Toast.LENGTH_SHORT).show();
+            SharedPreferences prefs = getSharedPreferences("ckencer2_prefs", MODE_PRIVATE);
+            if (currentPatternSlot == 0) {
+                prefs.edit().putString("last_pattern_a", file.getName()).apply();
+                NativeAudio.loadedPatternAName = "Pattern A : " + NativeAudio.stripExtension(file.getName());
+            } else {
+                prefs.edit().putString("last_pattern_b", file.getName()).apply();
+                NativeAudio.loadedPatternBName = "Pattern B : " + NativeAudio.stripExtension(file.getName());
+            }
+            syncCurrentPatternToSlot(currentPatternSlot, Integer.parseInt(currentText), currentNumerator, currentDenominator, currentSubdivision, totalSteps);
+
+            Toast.makeText(this, "Pattern '" + NativeAudio.stripExtension(file.getName()) + "' mis à jour !", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, "Erreur de mise à jour: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -662,6 +864,16 @@ public class PatternActivity extends AppCompatActivity {
             for (int i = 0; i < totalSteps; i++) {
                 NativeAudio.setTrackStepActive(track, i, false);
             }
+            if (trackFxStates[track] != null) {
+                trackFxStates[track].eqEnabled = false;
+                trackFxStates[track].reverbEnabled = false;
+                trackFxStates[track].delayEnabled = false;
+            }
+
+            NativeAudio.setTrackEqEnabled(track, false);
+            NativeAudio.setTrackReverbEnabled(track, false);
+            NativeAudio.setTrackDelayEnabled(track, false);
+
             LinearLayout container = containers[track];
             if (container != null) {
                 for (int s = 0; s < container.getChildCount(); s++) {
@@ -748,12 +960,39 @@ public class PatternActivity extends AppCompatActivity {
                     trackObj.put("trackIndex", t);
                     trackObj.put("soundFile", loadedTrackPath[t]);
                     trackObj.put("volume", trackVolumes[t]);
+                    trackObj.put("pan", trackPans[t]);
 
                     JSONArray stepsArray = new JSONArray();
                     for (int s = 0; s < totalSteps; s++) {
                         stepsArray.put(stepStates[t][s]);
                     }
                     trackObj.put("steps", stepsArray);
+
+                    JSONObject fxObj = new JSONObject();
+                    fxObj.put("majSaved", false);
+                    fxObj.put("eqEnabled", false);
+                    fxObj.put("reverbEnabled", false);
+                    fxObj.put("reverbMix", trackFxStates[t].reverbMix);
+                    fxObj.put("reverbRoomSize", trackFxStates[t].reverbRoomSize);
+                    fxObj.put("reverbDamping", trackFxStates[t].reverbDamping);
+
+                    fxObj.put("delayEnabled", false);
+                    fxObj.put("delayMix", trackFxStates[t].delayMix);
+                    fxObj.put("delayTimeMs", trackFxStates[t].delayTimeMs);
+                    fxObj.put("delayFeedback", trackFxStates[t].delayFeedback);
+
+                    JSONArray eqArray = new JSONArray();
+                    for (int b = 0; b < 4; b++) {
+                        JSONObject bObj = new JSONObject();
+                        bObj.put("type", trackFxStates[t].eqBands[b].type);
+                        bObj.put("freq", trackFxStates[t].eqBands[b].freq);
+                        bObj.put("gain", trackFxStates[t].eqBands[b].gainDb);
+                        bObj.put("slope", trackFxStates[t].eqBands[b].slope);
+                        eqArray.put(bObj);
+                    }
+                    fxObj.put("eqBands", eqArray);
+                    trackObj.put("fx", fxObj);
+
                     tracksArray.put(trackObj);
                 }
                 root.put("tracks", tracksArray);
@@ -769,10 +1008,20 @@ public class PatternActivity extends AppCompatActivity {
                 writer.close();
 
                 if (tvPatternName != null) {
-                    tvPatternName.setText(file.getName());
+                    tvPatternName.setText(NativeAudio.stripExtension(file.getName()));
                 }
 
-                Toast.makeText(this, "Sauvegardé sous " + filename + " !", Toast.LENGTH_SHORT).show();
+                SharedPreferences prefs = getSharedPreferences("ckencer2_prefs", MODE_PRIVATE);
+                if (currentPatternSlot == 0) {
+                    prefs.edit().putString("last_pattern_a", file.getName()).apply();
+                    NativeAudio.loadedPatternAName = "Pattern A : " + NativeAudio.stripExtension(file.getName());
+                } else {
+                    prefs.edit().putString("last_pattern_b", file.getName()).apply();
+                    NativeAudio.loadedPatternBName = "Pattern B : " + NativeAudio.stripExtension(file.getName());
+                }
+                syncCurrentPatternToSlot(currentPatternSlot, Integer.parseInt(currentText), currentNumerator, currentDenominator, currentSubdivision, totalSteps);
+
+                Toast.makeText(this, "Sauvegardé sous " + NativeAudio.stripExtension(filename) + " !", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
                 Toast.makeText(this, "Erreur de sauvegarde: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
@@ -796,7 +1045,7 @@ public class PatternActivity extends AppCompatActivity {
 
         String[] fileNames = new String[files.length];
         for (int i = 0; i < files.length; i++) {
-            fileNames[i] = files[i].getName();
+            fileNames[i] = NativeAudio.stripExtension(files[i].getName());
         }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
@@ -823,7 +1072,7 @@ public class PatternActivity extends AppCompatActivity {
 
         String[] fileNames = new String[files.length];
         for (int i = 0; i < files.length; i++) {
-            fileNames[i] = files[i].getName();
+            fileNames[i] = NativeAudio.stripExtension(files[i].getName());
         }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
@@ -839,13 +1088,13 @@ public class PatternActivity extends AppCompatActivity {
     private void confirmAndDeleteFile(File file) {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Confirmer la suppression");
-        builder.setMessage("Voulez-vous vraiment supprimer " + file.getName() + " ?");
+        builder.setMessage("Voulez-vous vraiment supprimer " + NativeAudio.stripExtension(file.getName()) + " ?");
         builder.setPositiveButton("Supprimer", (dialog, which) -> {
             if (file.delete()) {
                 if (tvPatternName != null && file.getName().equalsIgnoreCase(tvPatternName.getText().toString())) {
                     tvPatternName.setText("Pattern Beat 1");
                 }
-                Toast.makeText(this, "Pattern '" + file.getName() + "' supprimé !", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Pattern '" + NativeAudio.stripExtension(file.getName()) + "' supprimé !", Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, "Impossible de supprimer le fichier", Toast.LENGTH_SHORT).show();
             }
@@ -921,6 +1170,13 @@ public class PatternActivity extends AppCompatActivity {
                     volumeSeekBars[trackIndex].setProgress((int) (vol * 100));
                 }
 
+                float pan = trackObj.has("pan") ? (float) trackObj.getDouble("pan") : 0.0f;
+                trackPans[trackIndex] = pan;
+                NativeAudio.setTrackPan(trackIndex, pan);
+                if (panSeekBars[trackIndex] != null) {
+                    panSeekBars[trackIndex].setProgress((int) ((pan + 1.0f) * 100));
+                }
+
                 String shortName = soundFile.substring(soundFile.lastIndexOf('/') + 1);
                 Button targetButton = getSoundButtonForTrack(trackIndex);
                 if (targetButton != null) {
@@ -933,6 +1189,47 @@ public class PatternActivity extends AppCompatActivity {
                     boolean active = stepsArray.getBoolean(s);
                     stepStates[trackIndex][s] = active;
                     NativeAudio.setTrackStepActive(trackIndex, s, active);
+                }
+
+                if (trackObj.has("fx")) {
+                    JSONObject fxObj = trackObj.getJSONObject("fx");
+                    boolean majSaved = fxObj.optBoolean("majSaved", false);
+
+                    trackFxStates[trackIndex].eqEnabled = majSaved && fxObj.optBoolean("eqEnabled", false);
+                    trackFxStates[trackIndex].reverbEnabled = majSaved && fxObj.optBoolean("reverbEnabled", false);
+                    trackFxStates[trackIndex].reverbMix = (float) fxObj.optDouble("reverbMix", 0.35);
+                    trackFxStates[trackIndex].reverbRoomSize = (float) fxObj.optDouble("reverbRoomSize", 0.8);
+                    trackFxStates[trackIndex].reverbDamping = (float) fxObj.optDouble("reverbDamping", 0.4);
+
+                    trackFxStates[trackIndex].delayEnabled = majSaved && fxObj.optBoolean("delayEnabled", false);
+                    trackFxStates[trackIndex].delayMix = (float) fxObj.optDouble("delayMix", 0.30);
+                    trackFxStates[trackIndex].delayTimeMs = (float) fxObj.optDouble("delayTimeMs", 300.0);
+                    trackFxStates[trackIndex].delayFeedback = (float) fxObj.optDouble("delayFeedback", 0.40);
+
+                    if (fxObj.has("eqBands")) {
+                        JSONArray eqArray = fxObj.getJSONArray("eqBands");
+                        for (int b = 0; b < eqArray.length() && b < 4; b++) {
+                            JSONObject bObj = eqArray.getJSONObject(b);
+                            int type = bObj.getInt("type");
+                            float freq = (float) bObj.getDouble("freq");
+                            float gain = (float) bObj.getDouble("gain");
+                            int slope = bObj.getInt("slope");
+                            trackFxStates[trackIndex].eqBands[b] = new ParametricEqView.EqBandData(type, freq, gain, slope);
+                        }
+                    }
+                } else {
+                    trackFxStates[trackIndex].eqEnabled = false;
+                    trackFxStates[trackIndex].reverbEnabled = false;
+                    trackFxStates[trackIndex].delayEnabled = false;
+                }
+
+                NativeAudio.setTrackEqEnabled(trackIndex, trackFxStates[trackIndex].eqEnabled);
+                NativeAudio.setTrackReverbEnabled(trackIndex, trackFxStates[trackIndex].reverbEnabled);
+                NativeAudio.setTrackDelayEnabled(trackIndex, trackFxStates[trackIndex].delayEnabled);
+                NativeAudio.setTrackReverbParams(trackIndex, trackFxStates[trackIndex].reverbMix, trackFxStates[trackIndex].reverbRoomSize, trackFxStates[trackIndex].reverbDamping);
+                NativeAudio.setTrackDelayParams(trackIndex, trackFxStates[trackIndex].delayMix, trackFxStates[trackIndex].delayTimeMs, trackFxStates[trackIndex].delayFeedback);
+                for (int b = 0; b < 4; b++) {
+                    NativeAudio.setTrackEqBand(trackIndex, b, trackFxStates[trackIndex].eqBands[b].type, trackFxStates[trackIndex].eqBands[b].freq, trackFxStates[trackIndex].eqBands[b].gainDb, trackFxStates[trackIndex].eqBands[b].slope);
                 }
             }
 
@@ -949,13 +1246,45 @@ public class PatternActivity extends AppCompatActivity {
                 }
             }
 
-            Toast.makeText(this, "Pattern '" + file.getName() + "' chargé !", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Pattern '" + NativeAudio.stripExtension(file.getName()) + "' chargé !", Toast.LENGTH_SHORT).show();
             if (tvPatternName != null) {
-                tvPatternName.setText(file.getName());
+                tvPatternName.setText(NativeAudio.stripExtension(file.getName()));
             }
+
+            SharedPreferences prefs = getSharedPreferences("ckencer2_prefs", MODE_PRIVATE);
+            if (currentPatternSlot == 0) {
+                prefs.edit().putString("last_pattern_a", file.getName()).apply();
+                NativeAudio.loadedPatternAName = "Pattern A : " + NativeAudio.stripExtension(file.getName());
+            } else {
+                prefs.edit().putString("last_pattern_b", file.getName()).apply();
+                NativeAudio.loadedPatternBName = "Pattern B : " + NativeAudio.stripExtension(file.getName());
+            }
+            syncCurrentPatternToSlot(currentPatternSlot, bpm, currentNumerator, currentDenominator, currentSubdivision, totalSteps);
         } catch (Exception e) {
             Toast.makeText(this, "Erreur de chargement: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void syncCurrentPatternToSlot(int slotIndex, int bpm, int num, int den, int sub, int totalSteps) {
+        NativeAudio.setPatternSlotInfo(slotIndex, bpm, num, den, sub, totalSteps);
+        for (int t = 0; t < 4; t++) {
+            boolean[] steps = new boolean[64];
+            for (int s = 0; s < totalSteps && s < 64; s++) {
+                steps[s] = stepStates[t][s];
+            }
+            NativeAudio.loadPatternSlotTrack(slotIndex, t, getAssets(), loadedTrackPath[t], trackVolumes[t], steps);
+            NativeAudio.setTrackPan(t, trackPans[t]);
+
+            NativeAudio.setTrackEqEnabled(t, trackFxStates[t].eqEnabled);
+            NativeAudio.setTrackReverbEnabled(t, trackFxStates[t].reverbEnabled);
+            NativeAudio.setTrackDelayEnabled(t, trackFxStates[t].delayEnabled);
+            NativeAudio.setTrackReverbParams(t, trackFxStates[t].reverbMix, trackFxStates[t].reverbRoomSize, trackFxStates[t].reverbDamping);
+            NativeAudio.setTrackDelayParams(t, trackFxStates[t].delayMix, trackFxStates[t].delayTimeMs, trackFxStates[t].delayFeedback);
+            for (int b = 0; b < 4; b++) {
+                NativeAudio.setTrackEqBand(t, b, trackFxStates[t].eqBands[b].type, trackFxStates[t].eqBands[b].freq, trackFxStates[t].eqBands[b].gainDb, trackFxStates[t].eqBands[b].slope);
+            }
+        }
+        NativeAudio.finalizePatternSlot(slotIndex);
     }
 
     @Override

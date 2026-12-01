@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="#1B1F1C">
+
+    <!-- EN-TÊTE -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:id="@+id/tv_reverb_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Réverbération - Piste 1"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_close_reverb"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="Fermer"
+            android:textSize="12sp"
+            android:backgroundTint="#FF3B30"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- SLIDER MIX -->
+    <TextView
+        android:id="@+id/tv_reverb_mix_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Dosage (Mix) : 35%"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_reverb_mix"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="100"
+        android:progress="35"
+        android:progressTint="#34C759"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="16dp" />
+
+    <!-- SLIDER ROOM SIZE -->
+    <TextView
+        android:id="@+id/tv_reverb_room_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Taille de pièce : 80%"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_reverb_room"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="100"
+        android:progress="80"
+        android:progressTint="#007AFF"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="16dp" />
+
+    <!-- SLIDER DAMPING -->
+    <TextView
+        android:id="@+id/tv_reverb_damp_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Amortissement : 40%"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_reverb_damp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="100"
+        android:progress="40"
+        android:progressTint="#FF9500"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="8dp" />
+
+</LinearLayout>

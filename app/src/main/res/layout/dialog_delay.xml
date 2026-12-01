@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="#1B1F1C">
+
+    <!-- EN-TÊTE -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:id="@+id/tv_delay_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Délai / Écho - Piste 1"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_close_delay"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="Fermer"
+            android:textSize="12sp"
+            android:backgroundTint="#FF3B30"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- SLIDER MIX -->
+    <TextView
+        android:id="@+id/tv_delay_mix_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Dosage (Mix) : 30%"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_delay_mix"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="100"
+        android:progress="30"
+        android:progressTint="#34C759"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="16dp" />
+
+    <!-- SLIDER TIME -->
+    <TextView
+        android:id="@+id/tv_delay_time_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Temps : 300 ms"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_delay_time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="1000"
+        android:progress="300"
+        android:progressTint="#007AFF"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="16dp" />
+
+    <!-- SLIDER FEEDBACK -->
+    <TextView
+        android:id="@+id/tv_delay_feedback_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Répétitions (Feedback) : 40%"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/sb_delay_feedback"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="90"
+        android:progress="40"
+        android:progressTint="#FF9500"
+        android:thumbTint="#FFFFFF"
+        android:layout_marginBottom="8dp" />
+
+</LinearLayout>

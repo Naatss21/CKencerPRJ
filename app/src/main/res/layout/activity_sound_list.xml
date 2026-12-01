@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#D0F0E7">
+    android:background="#1B1F1C">
 
     <TextView
         android:layout_width="wrap_content"
@@ -11,11 +11,14 @@
         android:layout_margin="16dp"
         android:text="Choisis un son"
         android:textSize="20sp"
-        android:textColor="#2F2222" />
+        android:textStyle="bold"
+        android:textColor="#FFFFFF" />
 
     <ListView
         android:id="@+id/soundListView"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:divider="#333333"
+        android:dividerHeight="1dp" />
 
 </LinearLayout>

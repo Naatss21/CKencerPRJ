@@ -138,11 +138,241 @@ static void updateFramesPerBeat() {
 
 
 // ---------------------------------------------------------------------------
-// Parseur WAV universel
-// PCM 8/16/24/32 bits, Float 32 bits, WAVE_FORMAT_EXTENSIBLE
-// Rééchantillonnage automatique vers 44100 Hz si nécessaire
+// Parseur WAV universel & Égaliseur Biquad DSP
 // ---------------------------------------------------------------------------
 static constexpr int32_t kEngineSampleRate = 44100;
+
+struct BiquadState {
+    float x1 = 0.0f;
+    float x2 = 0.0f;
+    float y1 = 0.0f;
+    float y2 = 0.0f;
+    void reset() { x1 = x2 = y1 = y2 = 0.0f; }
+};
+
+struct BiquadCoeffs {
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
+    float a1 = 0.0f, a2 = 0.0f;
+};
+
+struct EqBand {
+    int type = 2; // 0 = LPF, 1 = HPF, 2 = BPF/Peak, 3 = Notch
+    float freq = 1000.0f;
+    float gainDb = 0.0f;
+    int slope = 1; // 0 = Petite, 1 = Moyenne, 2 = Grande
+    bool enabled = true;
+    BiquadCoeffs coeffs;
+};
+
+static void updateBiquadCoeffs(EqBand &band) {
+    constexpr float kPi = 3.14159265358979323846f;
+    float fs = static_cast<float>(kEngineSampleRate);
+    float f0 = std::max(20.0f, std::min(fs * 0.49f, band.freq));
+    float Q = 1.8f;
+    if (band.slope == 0) Q = 0.707f;
+    else if (band.slope == 2) Q = 5.0f;
+
+    float w0 = 2.0f * kPi * f0 / fs;
+    float cosw0 = std::cos(w0);
+    float sinw0 = std::sin(w0);
+    float alpha = sinw0 / (2.0f * Q);
+    float A = std::pow(10.0f, band.gainDb / 40.0f);
+
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a0 = 1.0f, a1 = 0.0f, a2 = 0.0f;
+
+    switch (band.type) {
+        case 0: // Passe-bas (LPF)
+            b0 = (1.0f - cosw0) / 2.0f;
+            b1 = 1.0f - cosw0;
+            b2 = (1.0f - cosw0) / 2.0f;
+            a0 = 1.0f + alpha;
+            a1 = -2.0f * cosw0;
+            a2 = 1.0f - alpha;
+            break;
+        case 1: // Passe-haut (HPF)
+            b0 = (1.0f + cosw0) / 2.0f;
+            b1 = -(1.0f + cosw0);
+            b2 = (1.0f + cosw0) / 2.0f;
+            a0 = 1.0f + alpha;
+            a1 = -2.0f * cosw0;
+            a2 = 1.0f - alpha;
+            break;
+        case 2: // Passe-bande / Peaking
+            b0 = 1.0f + alpha * A;
+            b1 = -2.0f * cosw0;
+            b2 = 1.0f - alpha * A;
+            a0 = 1.0f + alpha / A;
+            a1 = -2.0f * cosw0;
+            a2 = 1.0f - alpha / A;
+            break;
+        case 3: // Coupe-bande (Notch)
+            b0 = 1.0f;
+            b1 = -2.0f * cosw0;
+            b2 = 1.0f;
+            a0 = 1.0f + alpha;
+            a1 = -2.0f * cosw0;
+            a2 = 1.0f - alpha;
+            break;
+    }
+
+    if (a0 != 0.0f) {
+        band.coeffs.b0 = b0 / a0;
+        band.coeffs.b1 = b1 / a0;
+        band.coeffs.b2 = b2 / a0;
+        band.coeffs.a1 = a1 / a0;
+        band.coeffs.a2 = a2 / a0;
+    }
+}
+
+inline float processBiquad(float x, BiquadState &st, const BiquadCoeffs &c) {
+    float y = c.b0 * x + c.b1 * st.x1 + c.b2 * st.x2 - c.a1 * st.y1 - c.a2 * st.y2;
+    st.x2 = st.x1;
+    st.x1 = x;
+    st.y2 = st.y1;
+    st.y1 = y;
+    return y;
+}
+
+// ---------------------------------------------------------------------------
+// Structure Delay DSP
+// ---------------------------------------------------------------------------
+static constexpr size_t kDelayMaxBufferSize = 88200; // 2 secondes à 44.1kHz
+
+struct DelayEffect {
+    bool enabled = false;
+    float mix = 0.3f; // 0.0 à 1.0
+    float timeMs = 300.0f; // 20ms à 1000ms
+    float feedback = 0.4f; // 0.0 à 0.85
+
+    std::vector<float> bufferL;
+    std::vector<float> bufferR;
+    size_t writePosL = 0;
+    size_t writePosR = 0;
+
+    DelayEffect() {
+        bufferL.resize(kDelayMaxBufferSize, 0.0f);
+        bufferR.resize(kDelayMaxBufferSize, 0.0f);
+    }
+
+    void reset() {
+        std::fill(bufferL.begin(), bufferL.end(), 0.0f);
+        std::fill(bufferR.begin(), bufferR.end(), 0.0f);
+        writePosL = 0;
+        writePosR = 0;
+    }
+
+    void process(float &sampleL, float &sampleR) {
+        if (!enabled || mix <= 0.001f) return;
+
+        float fs = static_cast<float>(kEngineSampleRate);
+        size_t delaySamples = static_cast<size_t>(std::max(1.0f, timeMs * fs / 1000.0f));
+        if (delaySamples >= kDelayMaxBufferSize) delaySamples = kDelayMaxBufferSize - 1;
+
+        size_t readPosL = (writePosL + kDelayMaxBufferSize - delaySamples) % kDelayMaxBufferSize;
+        size_t readPosR = (writePosR + kDelayMaxBufferSize - delaySamples) % kDelayMaxBufferSize;
+
+        float delayedL = bufferL[readPosL];
+        float delayedR = bufferR[readPosR];
+
+        bufferL[writePosL] = sampleL + delayedL * feedback;
+        bufferR[writePosR] = sampleR + delayedR * feedback;
+
+        writePosL = (writePosL + 1) % kDelayMaxBufferSize;
+        writePosR = (writePosR + 1) % kDelayMaxBufferSize;
+
+        sampleL = (1.0f - mix) * sampleL + mix * delayedL;
+        sampleR = (1.0f - mix) * sampleR + mix * delayedR;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Structure Reverb DSP (Freeverb / Algorithme Schroeder)
+// ---------------------------------------------------------------------------
+struct CombFilter {
+    std::vector<float> buffer;
+    size_t bufSize = 0;
+    size_t pos = 0;
+    float store = 0.0f;
+
+    void init(size_t size) {
+        bufSize = size;
+        buffer.assign(size, 0.0f);
+        pos = 0;
+        store = 0.0f;
+    }
+
+    float process(float input, float feedback, float damp) {
+        if (bufSize == 0) return 0.0f;
+        float output = buffer[pos];
+        store = (output * (1.0f - damp)) + (store * damp);
+        buffer[pos] = input + (store * feedback);
+        pos = (pos + 1) % bufSize;
+        return output;
+    }
+};
+
+struct AllpassFilter {
+    std::vector<float> buffer;
+    size_t bufSize = 0;
+    size_t pos = 0;
+
+    void init(size_t size) {
+        bufSize = size;
+        buffer.assign(size, 0.0f);
+        pos = 0;
+    }
+
+    float process(float input) {
+        if (bufSize == 0) return 0.0f;
+        float bufout = buffer[pos];
+        float output = -input + bufout;
+        buffer[pos] = input + (bufout * 0.5f);
+        pos = (pos + 1) % bufSize;
+        return output;
+    }
+};
+
+struct ReverbEffect {
+    bool enabled = false;
+    float mix = 0.35f; // 0.0 à 1.0
+    float roomSize = 0.8f; // 0.1 à 0.98
+    float damping = 0.4f; // 0.0 à 1.0
+
+    CombFilter combL[4];
+    CombFilter combR[4];
+    AllpassFilter allpassL[2];
+    AllpassFilter allpassR[2];
+
+    ReverbEffect() {
+        combL[0].init(1116); combL[1].init(1188); combL[2].init(1277); combL[3].init(1356);
+        combR[0].init(1139); combR[1].init(1211); combR[2].init(1300); combR[3].init(1379);
+        allpassL[0].init(225); allpassL[1].init(556);
+        allpassR[0].init(248); allpassR[1].init(579);
+    }
+
+    void process(float &sampleL, float &sampleR) {
+        if (!enabled || mix <= 0.001f) return;
+
+        float inL = sampleL * 0.015f;
+        float inR = sampleR * 0.015f;
+
+        float outL = 0.0f;
+        float outR = 0.0f;
+
+        for (int i = 0; i < 4; i++) {
+            outL += combL[i].process(inL, roomSize, damping);
+            outR += combR[i].process(inR, roomSize, damping);
+        }
+
+        for (int i = 0; i < 2; i++) {
+            outL = allpassL[i].process(outL);
+            outR = allpassR[i].process(outR);
+        }
+
+        sampleL = (1.0f - mix) * sampleL + mix * outL * 12.0f;
+        sampleR = (1.0f - mix) * sampleR + mix * outR * 12.0f;
+    }
+};
 
 struct WavHeader {
     uint32_t sampleRate = 0;
@@ -593,9 +823,60 @@ struct Track {
 
     std::atomic<float> volume{1.0f};
 
+    std::atomic<float> pan{0.0f}; // -1.0 (gauche) à +1.0 (droite)
+
     std::atomic<bool> assigned{false};
 
     std::atomic<bool> stepActive[kSequencerMaxSteps];
+
+    bool eqEnabled = false;
+    EqBand eqBands[4];
+    BiquadState eqStatesL[4];
+    BiquadState eqStatesR[4];
+
+    DelayEffect delay;
+    ReverbEffect reverb;
+
+    Track() {
+        eqBands[0] = {0, 18000.0f, 0.0f, 1, true, {}};
+        eqBands[1] = {2, 500.0f, 0.0f, 1, true, {}};
+        eqBands[2] = {2, 2500.0f, 0.0f, 1, true, {}};
+        eqBands[3] = {1, 30.0f, 0.0f, 1, true, {}};
+        for (int i = 0; i < 4; i++) {
+            updateBiquadCoeffs(eqBands[i]);
+        }
+    }
+};
+
+struct TrackPatternSlot {
+    std::string soundFile;
+    float volume = 1.0f;
+    float pan = 0.0f;
+    std::vector<float> decodedSamples;
+    uint16_t channelCount = 1;
+    bool stepActive[kSequencerMaxSteps] = {false};
+    bool eqEnabled = false;
+    EqBand eqBands[4];
+    DelayEffect delay;
+    ReverbEffect reverb;
+    bool loaded = false;
+
+    TrackPatternSlot() {
+        eqBands[0] = {0, 18000.0f, 0.0f, 1, true, {}};
+        eqBands[1] = {2, 500.0f, 0.0f, 1, true, {}};
+        eqBands[2] = {2, 2500.0f, 0.0f, 1, true, {}};
+        eqBands[3] = {1, 30.0f, 0.0f, 1, true, {}};
+    }
+};
+
+struct PatternSlot {
+    int32_t bpm = 90;
+    int32_t numerator = 4;
+    int32_t denominator = 4;
+    int32_t subdivision = 8;
+    int32_t totalSteps = 32;
+    TrackPatternSlot tracks[kSequencerMaxTracks];
+    bool loaded = false;
 };
 
 
@@ -724,12 +1005,18 @@ public:
 
                     if (total > 0) {
 
-                        int32_t next =
-                                (currentStepIndex.load() + 1)
-                                % total;
+                        int32_t next = (currentStepIndex.load() + 1) % total;
 
-                        currentStepIndex =
-                                next;
+                        // Bascule du Pattern A / B en fin de mesure (next == 0)
+                        if (next == 0 && pendingSlotSwitch.load()) {
+                            int32_t targetIdx = targetSlotIndex.load();
+                            applyPatternSlotInternal(targetIdx);
+                            pendingSlotSwitch = false;
+                            total = numSteps.load();
+                            next = 0;
+                        }
+
+                        currentStepIndex = next;
 
 
                         for (int32_t t = 0;
@@ -771,15 +1058,15 @@ public:
                                     metronomePosition = 0;
                                 }
                             } else {
-                                // En binaire /4 (ex: 4/4, 3/4, 2/4) : le métronome clique au début de chaque noire (tous les spg steps, ex: 8 steps)
+                                // En binaire /4 (ex: 4/4, 3/4, 2/4, 8/4) : le métronome clique au début de chaque noire (tous les spg steps)
                                 if (next % spg == 0) {
                                     int32_t beatsPerMeasure = std::max(1, num);
                                     int32_t beatIndex = (next / spg) % beatsPerMeasure;
 
-                                    if (beatIndex == 0) {
-                                        metronomeClickType = 2; // Accent fort (1er temps)
-                                    } else if (beatsPerMeasure == 4 && beatIndex == 2) {
-                                        metronomeClickType = 1; // Accent moyen (3ème temps en 4/4)
+                                    if (beatIndex == 0 || (num == 8 && beatIndex == 4)) {
+                                        metronomeClickType = 2; // Accent fort (1er temps des mesures 1 & 2)
+                                    } else if ((beatsPerMeasure == 4 || beatsPerMeasure == 8) && (beatIndex % 4 == 2)) {
+                                        metronomeClickType = 1; // Accent moyen (3ème temps des mesures 1 & 2)
                                     } else {
                                         metronomeClickType = 0; // Clic normal
                                     }
@@ -826,9 +1113,9 @@ public:
                             metronomeClickType = 0;
                         }
                     } else {
-                        if (nextBeat == 0) {
+                        if (nextBeat == 0 || (num == 8 && nextBeat == 4)) {
                             metronomeClickType = 2;
-                        } else if (beatsPerMeasure == 4 && nextBeat == 2) {
+                        } else if ((beatsPerMeasure == 4 || beatsPerMeasure == 8) && (nextBeat % 4 == 2)) {
                             metronomeClickType = 1;
                         } else {
                             metronomeClickType = 0;
@@ -879,40 +1166,29 @@ public:
                 int32_t trackChannels =
                         track.channelCount.load();
 
-                float vol =
-                        track.volume.load();
+                float vol = track.volume.load();
+                float pVal = track.pan.load();
+                float pAngle = (pVal + 1.0f) * 0.78539816339f; // (pVal + 1) * pi / 4
+                float panL = std::cos(pAngle);
+                float panR = std::sin(pAngle);
 
+                float sampleL = track.samples[pos];
+                float sampleR = (trackChannels >= 2 && pos + 1 < (int32_t) track.samples.size()) ? track.samples[pos + 1] : sampleL;
 
-                // ---------------------------------------------------------
-                // Piste stéréo
-                // ---------------------------------------------------------
-                if (trackChannels >= 2 &&
-                    pos + 1 <
-                    (int32_t) track.samples.size()) {
-
-                    left +=
-                            track.samples[pos] * vol;
-
-                    right +=
-                            track.samples[pos + 1] * vol;
-
-                    track.position =
-                            pos + 2;
-
-                } else {
-
-                    // -----------------------------------------------------
-                    // Piste mono
-                    // -----------------------------------------------------
-                    float value =
-                            track.samples[pos] * vol;
-
-                    left += value;
-                    right += value;
-
-                    track.position =
-                            pos + 1;
+                if (track.eqEnabled) {
+                    for (int b = 0; b < 4; b++) {
+                        sampleL = processBiquad(sampleL, track.eqStatesL[b], track.eqBands[b].coeffs);
+                        sampleR = processBiquad(sampleR, track.eqStatesR[b], track.eqBands[b].coeffs);
+                    }
                 }
+
+                track.delay.process(sampleL, sampleR);
+                track.reverb.process(sampleL, sampleR);
+
+                left += sampleL * vol * panL;
+                right += sampleR * vol * panR;
+
+                track.position = pos + (trackChannels >= 2 ? 2 : 1);
             }
 
 
@@ -1036,6 +1312,65 @@ public:
 
     // Temps courant dans la mesure (0-indexé), pour affichage côté Java (1/4, 2/4...).
     std::atomic<int32_t> currentBeatDisplay{0};
+
+    // -----------------------------------------------------------------------
+    // Pattern Slots A/B
+    // -----------------------------------------------------------------------
+    PatternSlot patternSlots[2];
+    std::atomic<int32_t> currentSlotIndex{0};
+    std::atomic<int32_t> targetSlotIndex{0};
+    std::atomic<bool> pendingSlotSwitch{false};
+
+    void applyPatternSlotInternal(int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= 2) return;
+        PatternSlot &slot = patternSlots[slotIndex];
+        if (!slot.loaded) return;
+
+        int32_t bpm = slot.bpm;
+        int32_t spg = slot.subdivision;
+
+        if (bpm > 0) {
+            int32_t fpb = (int32_t) std::round(kEngineSampleRate * 60.0 / bpm);
+            metronomeFramesPerBeat = fpb;
+            if (spg > 0) {
+                framesPerStep = fpb / spg;
+            }
+        }
+
+        stepsPerGroup = slot.subdivision;
+        numSteps = slot.totalSteps;
+
+        metronomeNumerator = slot.numerator;
+        metronomeDenominator = slot.denominator;
+        metronomeBeatsPerMeasure = slot.numerator;
+
+        for (int t = 0; t < kSequencerMaxTracks; t++) {
+            Track &track = tracks[t];
+            TrackPatternSlot &slotTrack = slot.tracks[t];
+
+            if (slotTrack.loaded && !slotTrack.decodedSamples.empty()) {
+                track.samples = slotTrack.decodedSamples;
+                track.channelCount = slotTrack.channelCount;
+                track.volume = slotTrack.volume;
+                track.pan = slotTrack.pan;
+                track.position = (int32_t) track.samples.size();
+                track.assigned = true;
+                for (int s = 0; s < kSequencerMaxSteps; s++) {
+                    track.stepActive[s] = slotTrack.stepActive[s];
+                }
+                track.eqEnabled = slotTrack.eqEnabled;
+                track.reverb = slotTrack.reverb;
+                track.delay = slotTrack.delay;
+                for (int b = 0; b < 4; b++) {
+                    track.eqBands[b] = slotTrack.eqBands[b];
+                    updateBiquadCoeffs(track.eqBands[b]);
+                    track.eqStatesL[b].reset();
+                    track.eqStatesR[b].reset();
+                }
+            }
+        }
+        currentSlotIndex = slotIndex;
+    }
 };
 
 
@@ -1435,5 +1770,278 @@ Java_com_example_ckencer2_NativeAudio_setTrackVolume(
 
     if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
         engine.tracks[trackIndex].volume = std::max(0.0f, std::min(1.0f, (float) volume));
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_triggerTrackSound(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].position = 0;
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setPatternSlotInfo(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint slotIndex,
+        jint bpm,
+        jint numerator,
+        jint denominator,
+        jint subdivision,
+        jint totalSteps) {
+
+    if (slotIndex < 0 || slotIndex >= 2) return;
+    PatternSlot &slot = engine.patternSlots[slotIndex];
+    slot.bpm = bpm;
+    slot.numerator = numerator;
+    slot.denominator = denominator;
+    slot.subdivision = subdivision;
+    slot.totalSteps = totalSteps;
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_loadPatternSlotTrack(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint slotIndex,
+        jint trackIndex,
+        jobject assetManager,
+        jstring fileName,
+        jfloat volume,
+        jbooleanArray stepsArray) {
+
+    if (slotIndex < 0 || slotIndex >= 2 || trackIndex < 0 || trackIndex >= kSequencerMaxTracks) return;
+
+    AAssetManager *mgr = AAssetManager_fromJava(env, assetManager);
+    if (!mgr) return;
+
+    const char *path = env->GetStringUTFChars(fileName, nullptr);
+    if (!path) return;
+
+    AAsset *asset = AAssetManager_open(mgr, path, AASSET_MODE_BUFFER);
+    env->ReleaseStringUTFChars(fileName, path);
+
+    if (!asset) return;
+
+    off_t assetLength = AAsset_getLength(asset);
+    const auto *assetBuffer = static_cast<const uint8_t *>(AAsset_getBuffer(asset));
+
+    std::vector<float> decodedSamples;
+    uint16_t channels = 0;
+    bool ok = (assetBuffer != nullptr) && decodeWavToFloatSamples(assetBuffer, static_cast<size_t>(assetLength), decodedSamples, channels);
+    AAsset_close(asset);
+
+    if (!ok || decodedSamples.empty()) return;
+
+    TrackPatternSlot &slotTrack = engine.patternSlots[slotIndex].tracks[trackIndex];
+    slotTrack.soundFile = path;
+    slotTrack.volume = volume;
+    slotTrack.decodedSamples = std::move(decodedSamples);
+    slotTrack.channelCount = channels;
+    slotTrack.loaded = true;
+
+    jsize stepsLen = env->GetArrayLength(stepsArray);
+    jboolean *stepsBody = env->GetBooleanArrayElements(stepsArray, nullptr);
+
+    for (int s = 0; s < kSequencerMaxSteps; s++) {
+        if (s < stepsLen) {
+            slotTrack.stepActive[s] = (stepsBody[s] == JNI_TRUE);
+        } else {
+            slotTrack.stepActive[s] = false;
+        }
+    }
+
+    env->ReleaseBooleanArrayElements(stepsArray, stepsBody, JNI_ABORT);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_finalizePatternSlot(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint slotIndex) {
+
+    if (slotIndex < 0 || slotIndex >= 2) return;
+    engine.patternSlots[slotIndex].loaded = true;
+
+    if (!engine.isPlaying.load() && engine.targetSlotIndex.load() == slotIndex) {
+        engine.applyPatternSlotInternal(slotIndex);
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_requestPatternSwitch(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint slotIndex) {
+
+    if (slotIndex < 0 || slotIndex >= 2) return;
+    engine.targetSlotIndex = slotIndex;
+    engine.pendingSlotSwitch = true;
+
+    if (!engine.isPlaying.load()) {
+        engine.applyPatternSlotInternal(slotIndex);
+        engine.pendingSlotSwitch = false;
+    }
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_example_ckencer2_NativeAudio_getCurrentPatternSlotIndex(
+        JNIEnv *env,
+        jclass /* clazz */) {
+
+    return engine.currentSlotIndex.load();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackEqBand(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jint bandIndex,
+        jint filterType,
+        jfloat freq,
+        jfloat gainDb,
+        jint slope) {
+
+    if (trackIndex < 0 || trackIndex >= kSequencerMaxTracks || bandIndex < 0 || bandIndex >= 4) return;
+    Track &track = engine.tracks[trackIndex];
+    EqBand &band = track.eqBands[bandIndex];
+    band.type = filterType;
+    band.freq = freq;
+    band.gainDb = gainDb;
+    band.slope = slope;
+    updateBiquadCoeffs(band);
+
+    int currentSlot = engine.currentSlotIndex.load();
+    if (currentSlot >= 0 && currentSlot < 2) {
+        TrackPatternSlot &slotTrack = engine.patternSlots[currentSlot].tracks[trackIndex];
+        slotTrack.eqBands[bandIndex] = band;
+    }
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_example_ckencer2_NativeAudio_getSequencerBpm(
+        JNIEnv *env,
+        jclass /* clazz */) {
+
+    return sequencerBpm.load();
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_com_example_ckencer2_NativeAudio_isSequencerPlaying(
+        JNIEnv *env,
+        jclass /* clazz */) {
+
+    return engine.isPlaying.load();
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_com_example_ckencer2_NativeAudio_getMetronomeEnabled(
+        JNIEnv *env,
+        jclass /* clazz */) {
+
+    return engine.metronomeEnabled.load();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackEqEnabled(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jboolean enabled) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].eqEnabled = enabled;
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackReverbEnabled(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jboolean enabled) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].reverb.enabled = enabled;
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackDelayEnabled(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jboolean enabled) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].delay.enabled = enabled;
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackReverbParams(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jfloat mix,
+        jfloat roomSize,
+        jfloat damping) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        Track &track = engine.tracks[trackIndex];
+        track.reverb.mix = std::max(0.0f, std::min(1.0f, mix));
+        track.reverb.roomSize = std::max(0.1f, std::min(0.98f, roomSize));
+        track.reverb.damping = std::max(0.0f, std::min(1.0f, damping));
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackDelayParams(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jfloat mix,
+        jfloat timeMs,
+        jfloat feedback) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        Track &track = engine.tracks[trackIndex];
+        track.delay.mix = std::max(0.0f, std::min(1.0f, mix));
+        track.delay.timeMs = std::max(10.0f, std::min(1000.0f, timeMs));
+        track.delay.feedback = std::max(0.0f, std::min(0.9f, feedback));
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_example_ckencer2_NativeAudio_setTrackPan(
+        JNIEnv *env,
+        jclass /* clazz */,
+        jint trackIndex,
+        jfloat pan) {
+
+    if (trackIndex >= 0 && trackIndex < kSequencerMaxTracks) {
+        engine.tracks[trackIndex].pan = std::max(-1.0f, std::min(1.0f, (float) pan));
     }
 }

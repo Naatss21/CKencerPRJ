@@ -1,119 +1,262 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
     android:background="#1B1F1C"
+    android:gravity="center_horizontal"
     tools:context=".MainActivity">
 
-    <Button
-        android:id="@+id/playBouton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="92dp"
-        android:backgroundTint="#4CEF56"
-        android:text="Play"
-        app:iconTint="#2F2525"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.222"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-
-    <Button
-        android:id="@+id/pauseBouton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="92dp"
-        android:backgroundTint="#E22323"
-        android:text="Stop"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.668"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
+    <!-- TITRE -->
     <TextView
         android:id="@+id/sample_text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Nathan's Sqencer App"
         android:textColor="#FFFFFF"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.458"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_bias="0.07" />
-
-    <Button
-        android:id="@+id/chooseSoundButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:background="#C12B2B"
-        android:text="Choisir un son"
-        android:textColor="#FFFFFF"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/playBouton" />
-
-    <TextView
-        android:id="@+id/selectedSoundLabel"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="Aucun son sélectionné"
-        android:textColor="#FFFFFF"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/chooseSoundButton" />
-
-    <TextView
-        android:id="@+id/bpmValueLabel"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="32dp"
-        android:text="BPM : 120"
-        android:textColor="#FFFFFF"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/selectedSoundLabel" />
-
-    <SeekBar
-        android:id="@+id/bpmSeekBar"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="32dp"
+        android:textSize="20sp"
+        android:textStyle="bold"
         android:layout_marginTop="8dp"
-        android:layout_marginEnd="32dp"
-        android:min="30"
-        android:max="200"
-        android:progress="120"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/bpmValueLabel" />
+        android:layout_marginBottom="16dp" />
 
-    <Switch
-        android:id="@+id/loopSwitch"
+    <!-- BARRE DE CONTRÔLE SUPÉRIEURE (IDENTIQUE PATTERN) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginTop="4dp">
+
+        <ImageButton
+            android:id="@+id/playBouton"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_play_triangle"
+            app:tint="#FFFFFF"
+            android:contentDescription="Play/Pause" />
+
+        <ImageButton
+            android:id="@+id/pauseBouton"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="20dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_stop_square"
+            app:tint="#FFFFFF"
+            android:contentDescription="Stop" />
+
+        <ImageButton
+            android:id="@+id/btn_record"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="20dp"
+            android:background="@drawable/border_circle"
+            android:backgroundTint="#000000"
+            android:src="@drawable/ic_record_dot"
+            app:tint="#FFFFFF"
+            android:contentDescription="Record" />
+
+        <ImageButton
+            android:id="@+id/btn_metronome"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="20dp"
+            android:background="@drawable/border_rectangle"
+            android:backgroundTint="#FF3B30"
+            android:src="@drawable/ic_metronome"
+            app:tint="#FFFFFF"
+            android:contentDescription="Metronome" />
+
+        <TextView
+            android:id="@+id/beatIndicatorLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:text="1/4"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- ÉCRAN BPM & TEMPS & TAP TEMPO (IDENTIQUE PATTERN) -->
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:orientation="horizontal"
         android:layout_marginTop="16dp"
-        android:text="Boucle activée"
-        android:textColor="#FFFFFF"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/bpmSeekBar" />
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:background="@drawable/border_rectangle"
+        android:gravity="center">
 
-    <Button
-        android:id="@+id/openPatternButton"
-        android:layout_width="wrap_content"
+        <Button
+            android:id="@+id/btn_bpm_minus"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:text="-"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#000000"
+            android:padding="0dp"
+            android:layout_marginEnd="8dp" />
+
+        <TextView
+            android:id="@+id/bpmValueLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="90 bpm"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
+
+        <Button
+            android:id="@+id/btn_bpm_plus"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:text="+"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#000000"
+            android:padding="0dp"
+            android:layout_marginStart="8dp" />
+
+        <Button
+            android:id="@+id/btn_tap_tempo"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="TAP"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#FF9500"
+            android:paddingHorizontal="10dp"
+            android:layout_marginStart="12dp" />
+    </LinearLayout>
+
+    <!-- CHARGEMENT PATTERN A -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="292dp"
-        android:text="Pattern"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.948"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/loopSwitch" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="12dp"
+        android:background="@drawable/border_rectangle"
+        android:backgroundTint="#252A26"
+        android:layout_marginTop="24dp">
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+        <Button
+            android:id="@+id/btn_load_pattern_a"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:text="Charger Pattern A"
+            android:textSize="11sp"
+            android:backgroundTint="#007AFF"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/tv_pattern_a_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:text="Pattern A : Aucun"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- CHARGEMENT PATTERN B -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="12dp"
+        android:background="@drawable/border_rectangle"
+        android:backgroundTint="#252A26"
+        android:layout_marginTop="12dp">
+
+        <Button
+            android:id="@+id/btn_load_pattern_b"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:text="Charger Pattern B"
+            android:textSize="11sp"
+            android:backgroundTint="#5856D6"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/tv_pattern_b_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:text="Pattern B : Aucun"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- INTERRUPTEUR BASCULE PATTERN A / B EN FIN DE MESURE -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:padding="12dp"
+        android:background="@drawable/border_rectangle"
+        android:backgroundTint="#333333"
+        android:layout_marginTop="20dp">
+
+        <Switch
+            android:id="@+id/switch_pattern_ab"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Activer Pattern B (Changement en fin de mesure)"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- BOUTONS D'ACTION : RACK EFFETS GÉNÉRAL & ÉDITEUR -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginTop="24dp">
+
+        <Button
+            android:id="@+id/btn_master_fx"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="45dp"
+            android:text="Rack Effets Général"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:backgroundTint="#5856D6"
+            android:textColor="#FFFFFF"
+            android:layout_marginEnd="8dp" />
+
+        <Button
+            android:id="@+id/openPatternButton"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="45dp"
+            android:text="Éditeur de Pattern"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:backgroundTint="#FF9500"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+</LinearLayout>

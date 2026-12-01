@@ -8,17 +8,35 @@
     android:background="#1B1F1C"
     android:gravity="center_horizontal">
 
-    <!-- NOM DU PATTERN -->
-    <TextView
-        android:id="@+id/tv_pattern_name"
-        android:layout_width="wrap_content"
+    <!-- NOM DU PATTERN & BASCULE PATTERN A / B -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Pattern Beat 1"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:textColor="#FFFFFF"
+        android:orientation="horizontal"
+        android:gravity="center"
         android:layout_marginTop="4dp"
-        android:layout_marginBottom="4dp" />
+        android:layout_marginBottom="4dp">
+
+        <TextView
+            android:id="@+id/tv_pattern_name"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="Pattern Beat 1"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/btn_toggle_pattern_slot"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="Édition : Pattern A"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:backgroundTint="#007AFF"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
 
     <!-- BARRE DE CONTRÔLE SUPÉRIEURE -->
     <LinearLayout
@@ -43,18 +61,30 @@
             android:id="@+id/btn_stop"
             android:layout_width="50dp"
             android:layout_height="50dp"
-            android:layout_marginStart="20dp"
+            android:layout_marginStart="16dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_stop_square"
             app:tint="#FFFFFF"
             android:contentDescription="Stop" />
+
+        <!-- Bouton Enregistrer (Rond REC) -->
+        <ImageButton
+            android:id="@+id/btn_record"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginStart="16dp"
+            android:background="@drawable/border_circle"
+            android:backgroundTint="#000000"
+            android:src="@drawable/ic_record_dot"
+            app:tint="#FFFFFF"
+            android:contentDescription="Record" />
 
         <!-- Bouton Métronome -->
         <ImageButton
             android:id="@+id/btn_metronome"
             android:layout_width="50dp"
             android:layout_height="50dp"
-            android:layout_marginStart="20dp"
+            android:layout_marginStart="16dp"
             android:background="@drawable/border_rectangle"
             android:backgroundTint="#FF3B30"
             android:src="@drawable/ic_metronome"
@@ -279,30 +309,55 @@
         </HorizontalScrollView>
     </LinearLayout>
 
-    <!-- SECTION INFÉRIEURE : 4 VOLUMES VERTICAUX + 4 BOUTONS DE SON JAUNES -->
+    <!-- SECTION INFÉRIEURE : PADS + PAN + VOLUMES + BOUTONS JAUNES -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="4dp">
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="2dp">
 
         <!-- Piste 1 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="160dp"
+            android:layout_height="185dp"
             android:orientation="vertical"
             android:gravity="center">
 
+            <!-- Pad d'enregistrement Piste 1 -->
+            <Button
+                android:id="@+id/btn_pad_track_1"
+                android:layout_width="50dp"
+                android:layout_height="28dp"
+                android:text="PAD 1"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#444444"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
+            <!-- Panning Piste 1 (G <- Centre -> D) -->
+            <SeekBar
+                android:id="@+id/sb_pan_track_1"
+                android:layout_width="58dp"
+                android:layout_height="24dp"
+                android:max="200"
+                android:progress="100"
+                android:progressTint="#00E5FF"
+                android:thumbTint="#FFFFFF"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
             <FrameLayout
                 android:layout_width="60dp"
-                android:layout_height="100dp">
+                android:layout_height="80dp">
 
                 <SeekBar
                     android:id="@+id/sb_volume_track_1"
-                    android:layout_width="100dp"
+                    android:layout_width="80dp"
                     android:layout_height="60dp"
                     android:layout_gravity="center"
                     android:rotation="270"
@@ -314,28 +369,54 @@
 
             <Button
                 android:id="@+id/btn_select_sound_1"
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:padding="0dp"
                 android:backgroundTint="#FFEB3B"
-                android:layout_marginTop="6dp" />
+                android:textColor="#000000"
+                android:layout_marginTop="2dp" />
         </LinearLayout>
 
         <!-- Piste 2 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="160dp"
+            android:layout_height="185dp"
             android:orientation="vertical"
             android:gravity="center">
 
+            <!-- Pad d'enregistrement Piste 2 -->
+            <Button
+                android:id="@+id/btn_pad_track_2"
+                android:layout_width="50dp"
+                android:layout_height="28dp"
+                android:text="PAD 2"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#444444"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
+            <!-- Panning Piste 2 (G <- Centre -> D) -->
+            <SeekBar
+                android:id="@+id/sb_pan_track_2"
+                android:layout_width="58dp"
+                android:layout_height="24dp"
+                android:max="200"
+                android:progress="100"
+                android:progressTint="#00E5FF"
+                android:thumbTint="#FFFFFF"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
             <FrameLayout
                 android:layout_width="60dp"
-                android:layout_height="100dp">
+                android:layout_height="80dp">
 
                 <SeekBar
                     android:id="@+id/sb_volume_track_2"
-                    android:layout_width="100dp"
+                    android:layout_width="80dp"
                     android:layout_height="60dp"
                     android:layout_gravity="center"
                     android:rotation="270"
@@ -347,28 +428,54 @@
 
             <Button
                 android:id="@+id/btn_select_sound_2"
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:padding="0dp"
                 android:backgroundTint="#FFEB3B"
-                android:layout_marginTop="6dp" />
+                android:textColor="#000000"
+                android:layout_marginTop="2dp" />
         </LinearLayout>
 
         <!-- Piste 3 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="160dp"
+            android:layout_height="185dp"
             android:orientation="vertical"
             android:gravity="center">
 
+            <!-- Pad d'enregistrement Piste 3 -->
+            <Button
+                android:id="@+id/btn_pad_track_3"
+                android:layout_width="50dp"
+                android:layout_height="28dp"
+                android:text="PAD 3"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#444444"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
+            <!-- Panning Piste 3 (G <- Centre -> D) -->
+            <SeekBar
+                android:id="@+id/sb_pan_track_3"
+                android:layout_width="58dp"
+                android:layout_height="24dp"
+                android:max="200"
+                android:progress="100"
+                android:progressTint="#00E5FF"
+                android:thumbTint="#FFFFFF"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
             <FrameLayout
                 android:layout_width="60dp"
-                android:layout_height="100dp">
+                android:layout_height="80dp">
 
                 <SeekBar
                     android:id="@+id/sb_volume_track_3"
-                    android:layout_width="100dp"
+                    android:layout_width="80dp"
                     android:layout_height="60dp"
                     android:layout_gravity="center"
                     android:rotation="270"
@@ -380,28 +487,54 @@
 
             <Button
                 android:id="@+id/btn_select_sound_3"
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:padding="0dp"
                 android:backgroundTint="#FFEB3B"
-                android:layout_marginTop="6dp" />
+                android:textColor="#000000"
+                android:layout_marginTop="2dp" />
         </LinearLayout>
 
         <!-- Piste 4 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="160dp"
+            android:layout_height="185dp"
             android:orientation="vertical"
             android:gravity="center">
 
+            <!-- Pad d'enregistrement Piste 4 -->
+            <Button
+                android:id="@+id/btn_pad_track_4"
+                android:layout_width="50dp"
+                android:layout_height="28dp"
+                android:text="PAD 4"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#444444"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
+            <!-- Panning Piste 4 (G <- Centre -> D) -->
+            <SeekBar
+                android:id="@+id/sb_pan_track_4"
+                android:layout_width="58dp"
+                android:layout_height="24dp"
+                android:max="200"
+                android:progress="100"
+                android:progressTint="#00E5FF"
+                android:thumbTint="#FFFFFF"
+                android:padding="0dp"
+                android:layout_marginBottom="2dp" />
+
             <FrameLayout
                 android:layout_width="60dp"
-                android:layout_height="100dp">
+                android:layout_height="80dp">
 
                 <SeekBar
                     android:id="@+id/sb_volume_track_4"
-                    android:layout_width="100dp"
+                    android:layout_width="80dp"
                     android:layout_height="60dp"
                     android:layout_gravity="center"
                     android:rotation="270"
@@ -413,11 +546,12 @@
 
             <Button
                 android:id="@+id/btn_select_sound_4"
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:padding="0dp"
                 android:backgroundTint="#FFEB3B"
-                android:layout_marginTop="6dp" />
+                android:textColor="#000000"
+                android:layout_marginTop="2dp" />
         </LinearLayout>
 
     </LinearLayout>
